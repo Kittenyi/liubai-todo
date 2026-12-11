@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { CalendarDays, CornerDownLeft, Hash, Plus } from 'lucide-vue-next'
-import { parseTaskInput } from '@/domain/parser'
-import { useTodoStore } from '@/stores/todo'
+import { minuteText, spokenDay } from '@/core/clock'
+import { readDraft } from '@/core/parse'
+import { useTodoStore } from '@/store/todo'
 
 const props = withDefaults(defineProps<{
   autofocus?: boolean
@@ -22,11 +23,17 @@ const emit = defineEmits<{
 const store = useTodoStore()
 const input = ref('')
 const inputElement = ref<HTMLInputElement | null>(null)
-const parsed = computed(() => parseTaskInput(input.value))
-const hasMeta = computed(() => parsed.value.tags.length > 0 || parsed.value.priority > 0 || !!parsed.value.scheduledDate || !!parsed.value.dueAt)
+const draft = computed(() => readDraft(input.value))
+const hasMeta = computed(() => (
+  draft.value.labels.length > 0
+  || draft.value.weight > 0
+  || Boolean(draft.value.day)
+  || draft.value.minute !== null
+))
 
 function submit(keepOpen = false) {
-  const task = store.addTask(input.value, props.source)
+  const origin = props.source === 'floating' ? 'orb' : props.source === 'quick-capture' ? 'capture' : 'main'
+  const task = store.add(input.value, origin)
   if (!task) return
   input.value = ''
   emit('added')
@@ -71,10 +78,10 @@ defineExpose({ focus: () => inputElement.value?.focus(), input })
       </button>
     </div>
     <div v-if="input && hasMeta" class="quick-add__preview" aria-live="polite">
-      <span v-if="parsed.scheduledDate"><CalendarDays :size="12" />{{ parsed.scheduledDate }}</span>
-      <span v-for="tag in parsed.tags" :key="tag"><Hash :size="12" />{{ tag }}</span>
-      <span v-if="parsed.priority" class="priority">{{ '!'.repeat(parsed.priority) }} 优先</span>
-      <span v-if="parsed.dueAt">{{ new Date(parsed.dueAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }) }}</span>
+      <span v-if="draft.day"><CalendarDays :size="12" />{{ spokenDay(draft.day) }}</span>
+      <span v-for="label in draft.labels" :key="label"><Hash :size="12" />{{ label }}</span>
+      <span v-if="draft.weight" class="priority">{{ '!'.repeat(draft.weight) }} 优先</span>
+      <span v-if="draft.minute !== null">{{ minuteText(draft.minute) }}</span>
     </div>
   </div>
 </template>

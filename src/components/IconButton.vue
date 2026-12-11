@@ -1,5 +1,7 @@
 <script setup lang="ts">
-withDefaults(defineProps<{
+import { computed } from 'vue'
+
+const props = withDefaults(defineProps<{
   label: string
   active?: boolean
   danger?: boolean
@@ -9,14 +11,20 @@ withDefaults(defineProps<{
   danger: false,
   size: 'medium',
 })
+
+const classes = computed(() => [
+  'icon-button',
+  `icon-button--${props.size}`,
+  { 'is-active': props.active, 'is-danger': props.danger },
+])
 </script>
 
 <template>
   <button
-    class="icon-button"
-    :class="[`icon-button--${size}`, { 'is-active': active, 'is-danger': danger }]"
     type="button"
+    :class="classes"
     :aria-label="label"
+    :aria-pressed="active || undefined"
     :title="label"
   >
     <slot />

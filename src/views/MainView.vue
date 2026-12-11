@@ -12,8 +12,7 @@ import {
   SlidersHorizontal,
   Trash2,
 } from 'lucide-vue-next'
-import type { Task } from '@/domain/task'
-import { useTodoStore } from '@/stores/todo'
+import { useTodoStore, type TaskView } from '@/store/todo'
 import QuickAdd from '@/components/QuickAdd.vue'
 import TaskRow from '@/components/TaskRow.vue'
 import SettingsPanel from '@/components/SettingsPanel.vue'
@@ -64,52 +63,53 @@ const todayLabel = computed(() => {
   return `${date} · ${weekday}`
 })
 
-const sourceTasks = computed<Task[]>(() => {
+const sourceTasks = computed<TaskView[]>(() => {
   switch (activeView.value) {
     case 'today':
       return store.todayTasks
     case 'inbox':
-      return store.activeTasks.filter((task) => task.status === 'inbox')
+      return store.inboxTasks
     case 'all':
-      return store.activeTasks
+      return store.openTasks
     case 'completed':
-      return store.completedTasks
+      return store.doneTasks
     case 'archived':
-      return store.archivedTasks
+      return store.shelfTasks
     case 'deleted':
-      return store.deletedTasks
+      return store.trashTasks
     default:
       return []
   }
 })
 
-const currentTasks = computed<Task[]>(() => {
+const currentTasks = computed<TaskView[]>(() => {
   let result = [...sourceTasks.value]
   if (statusFilter.value === 'open') {
-    result = result.filter((task) => task.status === 'active' || task.status === 'inbox')
+    result = result.filter((task) => task.bucket === 'inbox' || task.bucket === 'plan')
   } else if (statusFilter.value === 'completed') {
-    result = result.filter((task) => task.status === 'completed')
+    result = result.filter((task) => task.bucket === 'done')
   }
-  if (priorityFilter.value !== 'all') result = result.filter((task) => task.priority === priorityFilter.value)
+  if (priorityFilter.value !== 'all') result = result.filter((task) => task.weight === priorityFilter.value)
   if (pinnedOnly.value) result = result.filter((task) => task.pinned)
 
   const needle = search.value.trim().toLocaleLowerCase()
   if (needle) {
-    result = result.filter((task) => `${task.title} ${task.notes} ${task.tags.join(' ')}`.toLocaleLowerCase().includes(needle))
+    result = result.filter((task) => `${task.text} ${task.detail} ${task.labels.join(' ')}`.toLocaleLowerCase().includes(needle))
   }
 
   if (sortMode.value === 'newest') {
-    result.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    result.sort((a, b) => b.created.localeCompare(a.created))
   } else if (sortMode.value === 'due') {
-    result.sort((a, b) => (a.dueAt ?? '9999').localeCompare(b.dueAt ?? '9999'))
+    const key = (task: TaskView) => `${task.day ?? '9999-12-31'} ${String(task.minute ?? 9999).padStart(4, '0')}`
+    result.sort((a, b) => key(a).localeCompare(key(b)))
   } else if (sortMode.value === 'title') {
-    result.sort((a, b) => a.title.localeCompare(b.title, 'zh-CN'))
+    result.sort((a, b) => a.text.localeCompare(b.text, 'zh-CN'))
   }
   return result
 })
 
-const openTasks = computed(() => currentTasks.value.filter((task) => task.status === 'active' || task.status === 'inbox'))
-const doneTasks = computed(() => currentTasks.value.filter((task) => task.status === 'completed'))
+const openTasks = computed(() => currentTasks.value.filter((task) => task.bucket === 'inbox' || task.bucket === 'plan'))
+const doneTasks = computed(() => currentTasks.value.filter((task) => task.bucket === 'done'))
 const activeFilterCount = computed(() => (
   Number(statusFilter.value !== 'all') + Number(priorityFilter.value !== 'all') + Number(pinnedOnly.value)
 ))
@@ -134,7 +134,7 @@ function switchView(key: ViewKey) {
 async function confirmClearDeleted() {
   clearingDeleted.value = true
   try {
-    await store.clearDeletedTasks()
+    await store.clearTrash()
     clearDeletedDialogOpen.value = false
   } finally {
     clearingDeleted.value = false
@@ -249,7 +249,7 @@ onBeforeUnmount(() => {
             v-if="activeView === 'deleted'"
             class="ghost-button danger-button"
             type="button"
-            :disabled="!store.deletedTasks.length"
+            :disabled="!store.trashTasks.length"
             @click="clearDeletedDialogOpen = true"
           >
             <Trash2 :size="14" />清空
@@ -379,7 +379,7 @@ onBeforeUnmount(() => {
       <section class="confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="clear-trash-title">
         <div class="confirm-dialog__icon"><Trash2 :size="20" /></div>
         <h2 id="clear-trash-title">清空回收站？</h2>
-        <p>回收站中的 {{ store.deletedTasks.length }} 条任务将被永久删除，之后无法找回。</p>
+        <p>回收站中的 {{ store.trashTasks.length }} 条任务将被永久删除，之后无法找回。</p>
         <div class="confirm-dialog__actions">
           <button type="button" :disabled="clearingDeleted" @click="clearDeletedDialogOpen = false">取消</button>
           <button

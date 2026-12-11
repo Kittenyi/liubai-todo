@@ -3,16 +3,16 @@ import { computed, nextTick, ref } from 'vue'
 import { AppWindow, ChevronDown, Lock, MoreHorizontal, Plus, Unlock, X } from 'lucide-vue-next'
 import QuickAdd from '@/components/QuickAdd.vue'
 import TaskRow from '@/components/TaskRow.vue'
-import { enterFloatingOrb, exitFloatingOrb, hideCurrentWindow, setFloatingClickThrough, showWindow, startCurrentWindowDragging } from '@/services/runtime'
-import { useTodoStore } from '@/stores/todo'
+import { beginWindowDrag, dismissCurrentWindow, orbCollapse, orbExpand, orbPassthrough, revealWindow } from '@/services/bridge'
+import { useTodoStore } from '@/store/todo'
 
 const store = useTodoStore()
 const orb = ref(true)
 const adding = ref(false)
 const menuOpen = ref(false)
 const expandedSize = ref({ width: 320, height: 430 })
-const active = computed(() => store.todayTasks.filter((task) => task.status === 'active'))
-const completed = computed(() => store.todayTasks.filter((task) => task.status === 'completed'))
+const active = computed(() => store.todayTasks.filter((task) => task.bucket === 'plan'))
+const completed = computed(() => store.todayTasks.filter((task) => task.done))
 
 const now = new Date()
 const dayNumber = String(now.getDate()).padStart(2, '0')
@@ -35,25 +35,25 @@ async function expand() {
   if (!orb.value) return
   orb.value = false
   await nextTick()
-  await exitFloatingOrb(expandedSize.value)
+  await orbExpand(expandedSize.value)
 }
 
 async function collapseToOrb() {
   adding.value = false
   menuOpen.value = false
-  expandedSize.value = await enterFloatingOrb()
+  expandedSize.value = await orbCollapse()
   orb.value = true
 }
 
 async function toggleLock() {
-  const locked = !store.settings.floatingLocked
-  store.updateSettings({ floatingLocked: locked })
-  if (locked && store.settings.floatingClickThrough) await setFloatingClickThrough(true)
+  const locked = !store.prefs.floatingLocked
+  store.setPrefs({ floatingLocked: locked })
+  if (locked && store.prefs.floatingClickThrough) await orbPassthrough(true)
 }
 
 async function disableClickThrough() {
-  store.updateSettings({ floatingClickThrough: false })
-  await setFloatingClickThrough(false)
+  store.setPrefs({ floatingClickThrough: false })
+  await orbPassthrough(false)
 }
 
 function finishAdd() {
@@ -77,12 +77,12 @@ function scheduleHold() {
   clearHold()
   holdTimer = window.setTimeout(() => {
     holdTimer = undefined
-    void startCurrentWindowDragging()
+    void beginWindowDrag()
   }, 160)
 }
 
 function onPointerDown(event: PointerEvent) {
-  if (event.button !== 0 || store.settings.floatingLocked) return
+  if (event.button !== 0 || store.prefs.floatingLocked) return
   const target = event.target as HTMLElement | null
   if (!target) return
 
@@ -92,7 +92,7 @@ function onPointerDown(event: PointerEvent) {
   }
   if (target.closest('button, input, textarea, select, a, summary, [contenteditable="true"]')) return
   if (target.closest('.floating-header, .floating-date, .floating-progress, .floating-empty')) {
-    void startCurrentWindowDragging()
+    void beginWindowDrag()
     return
   }
   scheduleHold()
@@ -103,15 +103,15 @@ function onPointerMove(event: PointerEvent) {
   const distance = Math.hypot(event.clientX - orbDragStart.x, event.clientY - orbDragStart.y)
   if (distance < 5) return
   orbDragStart = null
-  void startCurrentWindowDragging()
+  void beginWindowDrag()
 }
 </script>
 
 <template>
   <div
     class="floating-shell"
-    :class="{ 'is-orb': orb, 'is-compact': store.settings.floatingCompact }"
-    :style="{ '--floating-opacity': store.settings.floatingOpacity }"
+    :class="{ 'is-orb': orb, 'is-compact': store.prefs.floatingCompact }"
+    :style="{ '--floating-opacity': store.prefs.floatingOpacity }"
     @pointerdown="onPointerDown"
     @pointermove="onPointerMove"
     @pointerup="clearHold"
@@ -140,16 +140,16 @@ function onPointerMove(event: PointerEvent) {
           </div>
         </div>
         <div class="floating-header__actions">
-          <button type="button" title="打开主窗口" aria-label="打开主窗口" @click="showWindow('main')">
+          <button type="button" title="打开主窗口" aria-label="打开主窗口" @click="revealWindow('main')">
             <AppWindow :size="13" />
           </button>
-          <button type="button" :title="store.settings.floatingLocked ? '解锁位置' : '锁定位置'" :aria-label="store.settings.floatingLocked ? '解锁位置' : '锁定位置'" @click="toggleLock">
-            <Lock v-if="store.settings.floatingLocked" :size="13" /><Unlock v-else :size="13" />
+          <button type="button" :title="store.prefs.floatingLocked ? '解锁位置' : '锁定位置'" :aria-label="store.prefs.floatingLocked ? '解锁位置' : '锁定位置'" @click="toggleLock">
+            <Lock v-if="store.prefs.floatingLocked" :size="13" /><Unlock v-else :size="13" />
           </button>
           <button type="button" title="收起为悬浮球" aria-label="收起为悬浮球" @click="collapseToOrb">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="7" /></svg>
           </button>
-          <button type="button" title="隐藏" aria-label="隐藏悬浮窗" @click="hideCurrentWindow"><X :size="14" /></button>
+          <button type="button" title="隐藏" aria-label="隐藏悬浮窗" @click="dismissCurrentWindow"><X :size="14" /></button>
         </div>
       </header>
 
@@ -193,7 +193,7 @@ function onPointerMove(event: PointerEvent) {
         </div>
       </div>
 
-      <div v-if="completed.length && store.settings.showCompletedInFloating" class="floating-completed">
+      <div v-if="completed.length && store.prefs.showCompletedInFloating" class="floating-completed">
         <details>
           <summary><ChevronDown :size="12" />已完成 {{ completed.length }}</summary>
           <TaskRow v-for="task in completed" :key="task.id" :task="task" compact :show-actions="false" />
@@ -203,7 +203,7 @@ function onPointerMove(event: PointerEvent) {
       <div class="floating-footer">
         <button v-if="!adding" class="floating-add" type="button" @click="adding = true"><Plus :size="14" />添加任务</button>
         <span v-else class="floating-add-hint">Enter 添加 · Esc 收起</span>
-        <div v-if="store.settings.floatingClickThrough" class="floating-more">
+        <div v-if="store.prefs.floatingClickThrough" class="floating-more">
           <button type="button" aria-label="更多" @click="menuOpen = !menuOpen"><MoreHorizontal :size="15" /></button>
           <div v-if="menuOpen" class="floating-menu" @mouseleave="menuOpen = false">
             <button type="button" @click="disableClickThrough">关闭点击穿透</button>

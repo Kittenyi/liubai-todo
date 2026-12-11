@@ -1,8 +1,8 @@
 [package]
-name = "floating-todo"
-version = "0.2.0"
-description = "一个常驻桌面、快捷记录的本地优先 Todo"
-authors = ["Floating Todo"]
+name = "liubai-todo"
+version = "1.0.0"
+description = "纸感、克制的 macOS 悬浮待办"
+authors = ["Kittenyi"]
 edition = "2021"
 rust-version = "1.76"
 

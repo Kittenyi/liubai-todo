@@ -3,29 +3,28 @@ import { onMounted, onUnmounted, ref, watch } from 'vue'
 import MainView from '@/views/MainView.vue'
 import FloatingView from '@/views/FloatingView.vue'
 import QuickCaptureView from '@/views/QuickCaptureView.vue'
-import { currentWindowLabel, listenTaskChanged } from '@/services/runtime'
-import { useTodoStore } from '@/stores/todo'
+import { onVaultChanged, windowLabel } from '@/services/bridge'
+import { useTodoStore } from '@/store/todo'
 
 const store = useTodoStore()
 const label = ref(new URLSearchParams(location.search).get('window') ?? 'main')
-let unlisten: (() => void) | null = null
+let stopWatching: (() => void) | null = null
 
 function applyTheme() {
-  const theme = store.settings.theme
-  document.documentElement.dataset.theme = theme
-  document.documentElement.style.setProperty('--accent', store.settings.accentColor)
+  document.documentElement.dataset.theme = store.prefs.theme
+  document.documentElement.style.setProperty('--accent', store.prefs.accentColor)
 }
 
 onMounted(async () => {
-  label.value = await currentWindowLabel()
+  label.value = await windowLabel()
   document.documentElement.dataset.window = label.value
   await store.initialize()
   applyTheme()
-  unlisten = await listenTaskChanged(() => store.reloadFromDisk())
+  stopWatching = await onVaultChanged(() => store.reloadFromDisk())
 })
 
-watch(() => [store.settings.theme, store.settings.accentColor], applyTheme)
-onUnmounted(() => unlisten?.())
+watch(() => [store.prefs.theme, store.prefs.accentColor], applyTheme)
+onUnmounted(() => stopWatching?.())
 </script>
 
 <template>

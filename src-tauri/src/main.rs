@@ -1,3 +1,8 @@
+// 留白 Todo 的桌面外壳。
+//
+// 三件事：把存档安全地写在磁盘上、把窗口摆到该在的位置、把全局快捷键
+// 分派给对应动作。前端只管界面与数据，窗口和文件都在这里。
+
 use chrono::Local;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -7,241 +12,367 @@ use std::{
     sync::Mutex,
 };
 use tauri::{
-    CustomMenuItem, GlobalShortcutManager, Manager, SystemTray, SystemTrayEvent,
-    SystemTrayMenu, WindowEvent,
+    AppHandle, CustomMenuItem, GlobalShortcutManager, Manager, Runtime, SystemTray,
+    SystemTrayEvent, SystemTrayMenu, WindowEvent,
 };
 
-const QUICK_DEFAULT: &str = "Alt+Shift+Space";
-const FLOATING_DEFAULT: &str = "Alt+Shift+T";
-const MAIN_DEFAULT: &str = "Alt+Shift+O";
-const CLICK_THROUGH_DEFAULT: &str = "Alt+Shift+L";
-const FLOATING_ORB_SIZE: f64 = 80.0;
+const SHORTCUT_CAPTURE: &str = "Alt+Shift+Space";
+const SHORTCUT_ORB: &str = "Alt+Shift+T";
+const SHORTCUT_MAIN: &str = "Alt+Shift+O";
+const SHORTCUT_PASSTHROUGH: &str = "Alt+Shift+L";
 
-#[cfg(target_os = "macos")]
-static MACOS_APP_HANDLE: std::sync::OnceLock<tauri::AppHandle> = std::sync::OnceLock::new();
+const ORB_SIZE: f64 = 80.0;
+const VAULT_FILE: &str = "vault.json";
+const LEGACY_FILE: &str = "floating-todo.json";
+const SNAPSHOT_DIR: &str = "snapshots";
+const SCHEMA_PREFIX: &str = "liubai.todo/";
+const MAX_TASKS: usize = 100_000;
+const MAX_TITLE_CHARS: usize = 10_000;
+const MAX_IMPORT_BYTES: u64 = 50 * 1024 * 1024;
+const SNAPSHOT_KEEP: usize = 30;
 
-#[derive(Default)]
-struct ShortcutState(Mutex<Vec<String>>);
-
-struct WindowRestoreState(Mutex<String>);
-
-impl Default for WindowRestoreState {
-    fn default() -> Self {
-        Self(Mutex::new("main".into()))
-    }
-}
+/* ------------------------------- 偏好与状态 ------------------------------- */
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct DesktopSettings {
-    #[serde(default = "default_quick_shortcut")]
+struct DesktopPrefs {
+    #[serde(default = "shortcut_capture")]
     quick_capture_shortcut: String,
-    #[serde(default = "default_floating_shortcut")]
+    #[serde(default = "shortcut_orb")]
     floating_shortcut: String,
-    #[serde(default = "default_main_shortcut")]
+    #[serde(default = "shortcut_main")]
     main_window_shortcut: String,
-    #[serde(default = "default_click_through_shortcut")]
+    #[serde(default = "shortcut_passthrough")]
     click_through_shortcut: String,
-    #[serde(default = "default_true")]
+    #[serde(default = "yes")]
     floating_always_on_top: bool,
     #[serde(default)]
     floating_click_through: bool,
 }
 
-fn default_true() -> bool { true }
-fn default_quick_shortcut() -> String { QUICK_DEFAULT.into() }
-fn default_floating_shortcut() -> String { FLOATING_DEFAULT.into() }
-fn default_main_shortcut() -> String { MAIN_DEFAULT.into() }
-fn default_click_through_shortcut() -> String { CLICK_THROUGH_DEFAULT.into() }
-
-fn app_dir<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Result<PathBuf, String> {
-    let path = app.path_resolver().app_data_dir().ok_or("无法获取应用数据目录")?;
-    fs::create_dir_all(&path).map_err(|error| error.to_string())?;
-    Ok(path)
+fn yes() -> bool {
+    true
+}
+fn shortcut_capture() -> String {
+    SHORTCUT_CAPTURE.into()
+}
+fn shortcut_orb() -> String {
+    SHORTCUT_ORB.into()
+}
+fn shortcut_main() -> String {
+    SHORTCUT_MAIN.into()
+}
+fn shortcut_passthrough() -> String {
+    SHORTCUT_PASSTHROUGH.into()
 }
 
-fn data_path<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Result<PathBuf, String> {
-    Ok(app_dir(app)?.join("floating-todo.json"))
+/// 已注册的快捷键，换绑时先全部注销，避免旧组合继续生效。
+#[derive(Default)]
+struct Hotkeys(Mutex<Vec<String>>);
+
+/// Dock 图标再次点击时该把哪个窗口叫回来。
+#[derive(Default)]
+struct LastWindow(Mutex<Option<String>>);
+
+#[derive(Clone, Copy)]
+enum HotkeyAction {
+    Capture,
+    Orb,
+    Main,
+    Passthrough,
 }
 
-fn atomic_write(path: &Path, contents: &[u8]) -> Result<(), String> {
-    let temporary = path.with_extension("tmp");
-    fs::write(&temporary, contents).map_err(|error| error.to_string())?;
-    fs::rename(&temporary, path).map_err(|error| error.to_string())
+/* --------------------------------- 文件层 -------------------------------- */
+
+fn app_dir<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
+    let dir = app.path_resolver().app_data_dir().ok_or("无法获取应用数据目录")?;
+    fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    Ok(dir)
 }
 
-fn validate_data(data: &Value) -> Result<(), String> {
-    if data.get("version").and_then(Value::as_u64) != Some(1) {
-        return Err("不支持的数据版本，仅支持 version: 1".into());
+fn vault_path<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
+    Ok(app_dir(app)?.join(VAULT_FILE))
+}
+
+/// 先写临时文件再改名，避免写到一半断电留下半个 JSON。
+fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let staging = path.with_extension("writing");
+    fs::write(&staging, bytes).map_err(|error| error.to_string())?;
+    fs::rename(&staging, path).map_err(|error| error.to_string())
+}
+
+fn encode(vault: &Value) -> Result<Vec<u8>, String> {
+    serde_json::to_vec_pretty(vault).map_err(|error| error.to_string())
+}
+
+fn guard_vault(vault: &Value) -> Result<(), String> {
+    let schema = vault.get("schema").and_then(Value::as_str).unwrap_or_default();
+    if !schema.starts_with(SCHEMA_PREFIX) {
+        return Err(format!("存档标识不正确，期望以 {SCHEMA_PREFIX} 开头"));
     }
-    let tasks = data.get("tasks").and_then(Value::as_array).ok_or("缺少 tasks 数组")?;
-    if tasks.len() > 100_000 { return Err("任务数量超过 100000 条限制".into()); }
+    let tasks = vault.get("tasks").and_then(Value::as_array).ok_or("存档缺少 tasks 数组")?;
+    if tasks.len() > MAX_TASKS {
+        return Err(format!("任务数量超过 {MAX_TASKS} 条限制"));
+    }
     for task in tasks {
-        let title = task.get("title").and_then(Value::as_str).ok_or("任务缺少标题")?;
-        if title.trim().is_empty() || title.chars().count() > 10_000 {
-            return Err("任务标题为空或过长".into());
-        }
         if task.get("id").and_then(Value::as_str).unwrap_or_default().is_empty() {
             return Err("任务缺少 id".into());
+        }
+        let text = task.get("text").and_then(Value::as_str).ok_or("任务缺少 text")?;
+        if text.trim().is_empty() {
+            return Err("任务正文为空".into());
+        }
+        if text.chars().count() > MAX_TITLE_CHARS {
+            return Err("任务正文过长".into());
         }
     }
     Ok(())
 }
 
-#[tauri::command]
-fn load_app_data(app: tauri::AppHandle) -> Result<Option<Value>, String> {
-    let path = data_path(&app)?;
-    if !path.exists() { return Ok(None); }
-    let bytes = fs::read(&path).map_err(|error| error.to_string())?;
-    let data: Value = serde_json::from_slice(&bytes).map_err(|error| format!("本地数据损坏：{error}"))?;
-    validate_data(&data)?;
-    Ok(Some(data))
-}
+/* --------------------------------- 窗口层 -------------------------------- */
 
-#[tauri::command]
-fn save_app_data(app: tauri::AppHandle, data: Value) -> Result<(), String> {
-    validate_data(&data)?;
-    let contents = serde_json::to_vec_pretty(&data).map_err(|error| error.to_string())?;
-    atomic_write(&data_path(&app)?, &contents)
-}
-
-#[tauri::command]
-fn create_backup(app: tauri::AppHandle, data: Value) -> Result<String, String> {
-    validate_data(&data)?;
-    let backups = app_dir(&app)?.join("backups");
-    fs::create_dir_all(&backups).map_err(|error| error.to_string())?;
-    let name = format!("floating-todo-{}.json", Local::now().format("%Y%m%d-%H%M%S"));
-    let path = backups.join(name);
-    let contents = serde_json::to_vec_pretty(&data).map_err(|error| error.to_string())?;
-    atomic_write(&path, &contents)?;
-
-    let mut files = fs::read_dir(&backups)
-        .map_err(|error| error.to_string())?
-        .filter_map(Result::ok)
-        .collect::<Vec<_>>();
-    files.sort_by_key(|entry| entry.metadata().and_then(|meta| meta.modified()).ok());
-    while files.len() > 30 {
-        if let Some(entry) = files.first() { let _ = fs::remove_file(entry.path()); }
-        files.remove(0);
-    }
-    Ok(path.to_string_lossy().into_owned())
-}
-
-#[tauri::command]
-fn export_app_data(data: Value, path: PathBuf) -> Result<String, String> {
-    validate_data(&data)?;
-    let contents = serde_json::to_vec_pretty(&data).map_err(|error| error.to_string())?;
-    atomic_write(&path, &contents)?;
-    Ok(path.to_string_lossy().into_owned())
-}
-
-#[tauri::command]
-fn import_app_data(path: PathBuf) -> Result<Value, String> {
-    let metadata = fs::metadata(&path).map_err(|error| error.to_string())?;
-    if metadata.len() > 50 * 1024 * 1024 { return Err("导入文件不能超过 50MB".into()); }
-    let bytes = fs::read(path).map_err(|error| error.to_string())?;
-    let data: Value = serde_json::from_slice(&bytes).map_err(|error| format!("JSON 格式错误：{error}"))?;
-    validate_data(&data)?;
-    Ok(data)
-}
-
-fn show_named<R: tauri::Runtime>(app: &tauri::AppHandle<R>, label: &str) -> Result<(), String> {
+fn reveal<R: Runtime>(app: &AppHandle<R>, label: &str) -> Result<(), String> {
     let window = app.get_window(label).ok_or_else(|| format!("窗口不存在：{label}"))?;
     window.show().map_err(|error| error.to_string())?;
     window.unminimize().map_err(|error| error.to_string())?;
     window.set_focus().map_err(|error| error.to_string())
 }
 
-fn remember_restore_target<R: tauri::Runtime>(app: &tauri::AppHandle<R>, label: &str) {
-    if !matches!(label, "main" | "floating") {
+fn remember<R: Runtime>(app: &AppHandle<R>, label: &str) {
+    if label != "main" && label != "floating" {
         return;
     }
-    if let Ok(mut target) = app.state::<WindowRestoreState>().0.lock() {
-        *target = label.into();
+    if let Ok(mut slot) = app.state::<LastWindow>().0.lock() {
+        *slot = Some(label.to_string());
     }
 }
 
-#[cfg(target_os = "macos")]
-extern "C" fn application_should_handle_reopen(
-    _delegate: &objc::runtime::Object,
-    _selector: objc::runtime::Sel,
-    _application: cocoa::base::id,
-    _has_visible_windows: objc::runtime::BOOL,
-) -> objc::runtime::BOOL {
-    if let Some(app) = MACOS_APP_HANDLE.get() {
-        let target = app
-            .state::<WindowRestoreState>()
-            .0
-            .lock()
-            .map(|target| target.clone())
-            .unwrap_or_else(|_| "main".into());
-        let _ = show_named(app, &target);
-    }
-    objc::runtime::YES
-}
-
-#[cfg(target_os = "macos")]
-fn install_macos_reopen_handler(app: &tauri::AppHandle) {
-    let _ = MACOS_APP_HANDLE.set(app.clone());
-
-    unsafe {
-        let class_name = b"TaoAppDelegate\0";
-        let selector_name = b"applicationShouldHandleReopen:hasVisibleWindows:\0";
-        let class = objc::runtime::objc_getClass(class_name.as_ptr().cast());
-        if class.is_null() {
-            eprintln!("无法获取 macOS 应用委托，Dock 重开处理未安装");
-            return;
-        }
-
-        let selector = objc::runtime::sel_registerName(selector_name.as_ptr().cast());
-        let implementation: objc::runtime::Imp = std::mem::transmute(
-            application_should_handle_reopen
-                as extern "C" fn(
-                    &objc::runtime::Object,
-                    objc::runtime::Sel,
-                    cocoa::base::id,
-                    objc::runtime::BOOL,
-                ) -> objc::runtime::BOOL,
-        );
-        #[cfg(target_arch = "aarch64")]
-        let type_encoding = b"B@:@B\0";
-        #[cfg(not(target_arch = "aarch64"))]
-        let type_encoding = b"c@:@c\0";
-
-        let installed = objc::runtime::class_addMethod(
-            class.cast_mut(),
-            selector,
-            implementation,
-            type_encoding.as_ptr().cast(),
-        );
-        if installed == objc::runtime::NO {
-            eprintln!("macOS Dock 重开处理已存在或安装失败");
-        }
-    }
-}
-
-fn toggle_window<R: tauri::Runtime>(app: &tauri::AppHandle<R>, label: &str) -> Result<(), String> {
+fn toggle<R: Runtime>(app: &AppHandle<R>, label: &str) -> Result<(), String> {
     let window = app.get_window(label).ok_or_else(|| format!("窗口不存在：{label}"))?;
     if window.is_visible().map_err(|error| error.to_string())? {
         window.hide().map_err(|error| error.to_string())
     } else {
-        show_named(app, label)
+        reveal(app, label)
     }
 }
 
+fn handle_hotkey<R: Runtime>(app: &AppHandle<R>, action: HotkeyAction) {
+    match action {
+        HotkeyAction::Capture => {
+            let _ = reveal(app, "quick-capture");
+        }
+        HotkeyAction::Orb => {
+            let _ = toggle(app, "floating");
+        }
+        HotkeyAction::Main => {
+            let _ = reveal(app, "main");
+        }
+        HotkeyAction::Passthrough => {
+            if let Some(window) = app.get_window("floating") {
+                let _ = window.set_ignore_cursor_events(false);
+                let _ = window.emit("floating://passthrough-off", ());
+                let _ = window.show();
+            }
+        }
+    }
+}
+
+fn bind_hotkeys<R: Runtime>(app: &AppHandle<R>, prefs: DesktopPrefs) -> Result<(), String> {
+    let registry = app.state::<Hotkeys>();
+    if let Ok(previous) = registry.0.lock() {
+        for key in previous.iter() {
+            let _ = app.global_shortcut_manager().unregister(key);
+        }
+    }
+
+    let plan: Vec<(String, HotkeyAction)> = vec![
+        (prefs.quick_capture_shortcut, HotkeyAction::Capture),
+        (prefs.floating_shortcut, HotkeyAction::Orb),
+        (prefs.main_window_shortcut, HotkeyAction::Main),
+        (prefs.click_through_shortcut, HotkeyAction::Passthrough),
+    ];
+
+    let mut bound = Vec::with_capacity(plan.len());
+    for (combo, action) in plan {
+        let handle = app.clone();
+        let label = combo.clone();
+        app.global_shortcut_manager()
+            .register(&combo, move || handle_hotkey(&handle, action))
+            .map_err(|error| format!("快捷键 {label} 注册失败：{error}"))?;
+        bound.push(combo);
+    }
+
+    if let Ok(mut slot) = registry.0.lock() {
+        *slot = bound;
+    }
+    Ok(())
+}
+
+/// 悬浮球启动时贴到主屏右下角；尺寸由 tauri.conf.json 固定，这里只算位置。
+fn park_orb<R: Runtime>(app: &AppHandle<R>) {
+    let Some(window) = app.get_window("floating") else { return };
+    #[cfg(target_os = "macos")]
+    macos::strip_chrome(&window);
+
+    let Ok(Some(monitor)) = window.current_monitor() else { return };
+    let scale = monitor.scale_factor();
+    let screen = monitor.size();
+    let orb = (ORB_SIZE * scale).round() as u32;
+    let inset_x = (24.0 * scale).round() as u32;
+    let inset_y = (96.0 * scale).round() as u32;
+    let x = screen.width.saturating_sub(orb + inset_x) as i32;
+    let y = screen.height.saturating_sub(orb + inset_y) as i32;
+    let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
+}
+
+#[cfg(target_os = "macos")]
+mod macos {
+    use cocoa::base::id;
+    use objc::runtime::{Object, Sel, BOOL, NO, YES};
+    use tauri::{Manager, Runtime, Window};
+
+    static HANDLE: std::sync::OnceLock<tauri::AppHandle> = std::sync::OnceLock::new();
+
+    /// 透明无边框窗口若保留原生底色与投影，圆球外面会多出一圈方框。
+    pub fn strip_chrome<R: Runtime>(window: &Window<R>) {
+        use objc::{class, msg_send, sel, sel_impl};
+        let Ok(raw) = window.ns_window() else { return };
+        if raw.is_null() {
+            return;
+        }
+        unsafe {
+            let ns = raw as *mut Object;
+            let clear: *mut Object = msg_send![class!(NSColor), clearColor];
+            let _: () = msg_send![ns, setOpaque: NO];
+            let _: () = msg_send![ns, setHasShadow: NO];
+            let _: () = msg_send![ns, setBackgroundColor: clear];
+        }
+    }
+
+    extern "C" fn on_reopen(_: &Object, _: Sel, _: id, _: BOOL) -> BOOL {
+        if let Some(app) = HANDLE.get() {
+            let target = app
+                .state::<super::LastWindow>()
+                .0
+                .lock()
+                .ok()
+                .and_then(|slot| slot.clone())
+                .unwrap_or_else(|| "main".into());
+            let _ = super::reveal(app, &target);
+        }
+        YES
+    }
+
+    /// 接管「点 Dock 图标」：窗口都关掉后仍能把上次用的那个叫回来。
+    pub fn install_reopen(app: &tauri::AppHandle) {
+        let _ = HANDLE.set(app.clone());
+        unsafe {
+            let class = objc::runtime::objc_getClass(b"TaoAppDelegate\0".as_ptr().cast());
+            if class.is_null() {
+                eprintln!("找不到 macOS 应用委托，Dock 重开未安装");
+                return;
+            }
+            let selector = objc::runtime::sel_registerName(
+                b"applicationShouldHandleReopen:hasVisibleWindows:\0".as_ptr().cast(),
+            );
+            let imp: objc::runtime::Imp = std::mem::transmute(
+                on_reopen
+                    as extern "C" fn(&Object, Sel, id, BOOL) -> BOOL,
+            );
+            #[cfg(target_arch = "aarch64")]
+            let encoding = b"B@:@B\0";
+            #[cfg(not(target_arch = "aarch64"))]
+            let encoding = b"c@:@c\0";
+
+            if objc::runtime::class_addMethod(class.cast_mut(), selector, imp, encoding.as_ptr().cast())
+                == objc::runtime::NO
+            {
+                eprintln!("Dock 重开处理已存在，跳过");
+            }
+        }
+    }
+}
+
+/* -------------------------------- 命令接口 ------------------------------- */
+
 #[tauri::command]
-fn show_window(app: tauri::AppHandle, label: String) -> Result<(), String> {
+fn vault_read(app: AppHandle) -> Result<Option<Value>, String> {
+    let path = vault_path(&app)?;
+    if path.exists() {
+        let bytes = fs::read(&path).map_err(|error| error.to_string())?;
+        let vault: Value = serde_json::from_slice(&bytes).map_err(|error| format!("本地存档损坏：{error}"))?;
+        return Ok(Some(vault));
+    }
+    // 首次升级：把旧版的 floating-todo.json 交给前端迁移，再由前端写回新路径。
+    let legacy = app_dir(&app)?.join(LEGACY_FILE);
+    if legacy.exists() {
+        let bytes = fs::read(&legacy).map_err(|error| error.to_string())?;
+        let value: Value = serde_json::from_slice(&bytes).map_err(|error| format!("旧版存档损坏：{error}"))?;
+        return Ok(Some(value));
+    }
+    Ok(None)
+}
+
+#[tauri::command]
+fn vault_write(app: AppHandle, vault: Value) -> Result<(), String> {
+    guard_vault(&vault)?;
+    write_atomic(&vault_path(&app)?, &encode(&vault)?)
+}
+
+#[tauri::command]
+fn vault_snapshot(app: AppHandle, vault: Value) -> Result<String, String> {
+    guard_vault(&vault)?;
+    let dir = app_dir(&app)?.join(SNAPSHOT_DIR);
+    fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+
+    let name = format!("liubai-{}.json", Local::now().format("%Y%m%d-%H%M%S"));
+    let path = dir.join(name);
+    write_atomic(&path, &encode(&vault)?)?;
+
+    let mut files = fs::read_dir(&dir)
+        .map_err(|error| error.to_string())?
+        .filter_map(Result::ok)
+        .collect::<Vec<_>>();
+    files.sort_by_key(|entry| entry.metadata().and_then(|meta| meta.modified()).ok());
+    while files.len() > SNAPSHOT_KEEP {
+        if let Some(oldest) = files.first() {
+            let _ = fs::remove_file(oldest.path());
+        }
+        files.remove(0);
+    }
+    Ok(path.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+fn vault_export(vault: Value, path: PathBuf) -> Result<String, String> {
+    guard_vault(&vault)?;
+    write_atomic(&path, &encode(&vault)?)?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+fn vault_import(path: PathBuf) -> Result<Value, String> {
+    let meta = fs::metadata(&path).map_err(|error| error.to_string())?;
+    if meta.len() > MAX_IMPORT_BYTES {
+        return Err("导入文件不能超过 50MB".into());
+    }
+    let bytes = fs::read(&path).map_err(|error| error.to_string())?;
+    serde_json::from_slice(&bytes).map_err(|error| format!("JSON 格式错误：{error}"))
+}
+
+#[tauri::command]
+fn window_reveal(app: AppHandle, label: String) -> Result<(), String> {
     match label.as_str() {
-        "main" | "quick-capture" | "floating" => show_named(&app, &label),
+        "main" | "quick-capture" | "floating" => reveal(&app, &label),
         _ => Err("不允许的窗口名称".into()),
     }
 }
 
 #[tauri::command]
-fn hide_window(app: tauri::AppHandle, label: String) -> Result<(), String> {
+fn window_dismiss(app: AppHandle, label: String) -> Result<(), String> {
     match label.as_str() {
         "main" | "quick-capture" | "floating" => {
-            remember_restore_target(&app, &label);
+            remember(&app, &label);
             app.get_window(&label)
                 .ok_or_else(|| format!("窗口不存在：{label}"))?
                 .hide()
@@ -252,129 +383,71 @@ fn hide_window(app: tauri::AppHandle, label: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn set_floating_click_through(app: tauri::AppHandle, enabled: bool) -> Result<(), String> {
-    let window = app.get_window("floating").ok_or("悬浮窗不存在")?;
-    window.set_ignore_cursor_events(enabled).map_err(|error| error.to_string())
+fn orb_passthrough(app: AppHandle, enabled: bool) -> Result<(), String> {
+    app.get_window("floating")
+        .ok_or("悬浮窗不存在")?
+        .set_ignore_cursor_events(enabled)
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
-fn set_floating_always_on_top(app: tauri::AppHandle, enabled: bool) -> Result<(), String> {
-    let window = app.get_window("floating").ok_or("悬浮窗不存在")?;
-    window.set_always_on_top(enabled).map_err(|error| error.to_string())
-}
-
-fn register_shortcuts<R: tauri::Runtime>(app: &tauri::AppHandle<R>, settings: DesktopSettings) -> Result<(), String> {
-    let state = app.state::<ShortcutState>();
-    let old = state.0.lock().map_err(|_| "快捷键状态锁失败")?.clone();
-    for shortcut in old { let _ = app.global_shortcut_manager().unregister(&shortcut); }
-
-    let definitions = vec![
-        (settings.quick_capture_shortcut, "quick-capture"),
-        (settings.floating_shortcut, "floating"),
-        (settings.main_window_shortcut, "main"),
-        (settings.click_through_shortcut, "click-through"),
-    ];
-    let mut registered = Vec::new();
-    for (shortcut, action) in definitions {
-        let handle = app.clone();
-        let shortcut_for_callback = shortcut.clone();
-        app.global_shortcut_manager()
-            .register(&shortcut, move || match action {
-                "floating" => { let _ = toggle_window(&handle, "floating"); }
-                "click-through" => {
-                    if let Some(window) = handle.get_window("floating") {
-                        let _ = window.set_ignore_cursor_events(false);
-                        let _ = window.emit("floating://click-through-disabled", ());
-                        let _ = window.show();
-                    }
-                }
-                label => { let _ = show_named(&handle, label); }
-            })
-            .map_err(|error| format!("快捷键 {shortcut_for_callback} 注册失败：{error}"))?;
-        registered.push(shortcut);
-    }
-    *state.0.lock().map_err(|_| "快捷键状态锁失败")? = registered;
-    Ok(())
+fn orb_pinned(app: AppHandle, enabled: bool) -> Result<(), String> {
+    app.get_window("floating")
+        .ok_or("悬浮窗不存在")?
+        .set_always_on_top(enabled)
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
-fn configure_desktop(app: tauri::AppHandle, settings: DesktopSettings) -> Result<(), String> {
+fn desktop_apply(app: AppHandle, prefs: DesktopPrefs) -> Result<(), String> {
     if let Some(window) = app.get_window("floating") {
-        window.set_always_on_top(settings.floating_always_on_top).map_err(|error| error.to_string())?;
-        window.set_ignore_cursor_events(settings.floating_click_through).map_err(|error| error.to_string())?;
+        window
+            .set_always_on_top(prefs.floating_always_on_top)
+            .map_err(|error| error.to_string())?;
+        window
+            .set_ignore_cursor_events(prefs.floating_click_through)
+            .map_err(|error| error.to_string())?;
     }
-    register_shortcuts(&app, settings)
+    bind_hotkeys(&app, prefs)
 }
 
-/// 透明无边框窗口：关掉 NSWindow 自带的不透明底与投影，
-/// 否则窗口矩形边缘会留下一圈方形描边/阴影，把悬浮球的圆形轮廓破坏掉。
-#[cfg(target_os = "macos")]
-fn strip_native_window_chrome<R: tauri::Runtime>(window: &tauri::Window<R>) {
-    use objc::runtime::{Object, NO};
-    use objc::{class, msg_send, sel, sel_impl};
-    let Ok(ptr) = window.ns_window() else { return };
-    if ptr.is_null() {
-        return;
-    }
-    unsafe {
-        let ns = ptr as *mut Object;
-        let clear: *mut Object = msg_send![class!(NSColor), clearColor];
-        let _: () = msg_send![ns, setOpaque: NO];
-        let _: () = msg_send![ns, setHasShadow: NO];
-        let _: () = msg_send![ns, setBackgroundColor: clear];
-    }
-}
-
-fn place_floating_bottom_right<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
-    let Some(window) = app.get_window("floating") else { return };
-    #[cfg(target_os = "macos")]
-    strip_native_window_chrome(&window);
-    let Ok(Some(monitor)) = window.current_monitor() else { return };
-    let screen = monitor.size();
-    let scale = monitor.scale_factor();
-    // 窗口启动尺寸由 tauri.conf.json 固定为悬浮球大小，这里只按缩放比换算成物理像素定位。
-    let orb = (FLOATING_ORB_SIZE * scale).round() as u32;
-    let margin_x = (24.0 * scale).round() as u32;
-    let margin_y = (96.0 * scale).round() as u32;
-    let x = screen.width.saturating_sub(orb + margin_x) as i32;
-    let y = screen.height.saturating_sub(orb + margin_y) as i32;
-    let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
-}
+/* ---------------------------------- 入口 --------------------------------- */
 
 fn tray() -> SystemTray {
     let menu = SystemTrayMenu::new()
         .add_item(CustomMenuItem::new("main", "打开留白 Todo"))
-        .add_item(CustomMenuItem::new("quick", "快速添加"))
-        .add_item(CustomMenuItem::new("floating", "显示/隐藏悬浮窗"))
+        .add_item(CustomMenuItem::new("capture", "快速记录"))
+        .add_item(CustomMenuItem::new("orb", "显示 / 隐藏悬浮球"))
         .add_native_item(tauri::SystemTrayMenuItem::Separator)
         .add_item(CustomMenuItem::new("quit", "退出"));
     SystemTray::new().with_menu(menu)
 }
 
 fn main() {
-    // Keep the guard alive for the full event loop so a second launch cannot
-    // create another always-on-top floating window over the existing one.
-    // LaunchServices starts apps with `/` as their working directory, so the
-    // lock must use an explicit user-writable path instead of a relative one.
-    let instance_lock_path = std::env::temp_dir().join("com.local.liubaitodo.lock");
-    let instance_guard = single_instance::SingleInstance::new(
-        instance_lock_path.to_string_lossy().as_ref(),
-    )
-        .expect("创建应用单实例锁失败");
-    if !instance_guard.is_single() {
+    // 锁必须放在用户可写目录：LaunchServices 启动应用时工作目录是 `/`。
+    let lock_path = std::env::temp_dir().join("com.local.liubaitodo.lock");
+    let guard = single_instance::SingleInstance::new(lock_path.to_string_lossy().as_ref())
+        .expect("创建单实例锁失败");
+    if !guard.is_single() {
         return;
     }
 
     let app = tauri::Builder::default()
-        .manage(ShortcutState::default())
-        .manage(WindowRestoreState::default())
+        .manage(Hotkeys::default())
+        .manage(LastWindow::default())
         .system_tray(tray())
         .on_system_tray_event(|app, event| {
             if let SystemTrayEvent::MenuItemClick { id, .. } = event {
                 match id.as_str() {
-                    "main" => { let _ = show_named(app, "main"); }
-                    "quick" => { let _ = show_named(app, "quick-capture"); }
-                    "floating" => { let _ = toggle_window(app, "floating"); }
+                    "main" => {
+                        let _ = reveal(app, "main");
+                    }
+                    "capture" => {
+                        let _ = reveal(app, "quick-capture");
+                    }
+                    "orb" => {
+                        let _ = toggle(app, "floating");
+                    }
                     "quit" => app.exit(0),
                     _ => {}
                 }
@@ -383,42 +456,46 @@ fn main() {
         .on_window_event(|event| {
             if let WindowEvent::CloseRequested { api, .. } = event.event() {
                 api.prevent_close();
-                remember_restore_target(&event.window().app_handle(), event.window().label());
+                remember(&event.window().app_handle(), event.window().label());
                 let _ = event.window().hide();
             }
         })
         .setup(|app| {
             let handle = app.handle();
             #[cfg(target_os = "macos")]
-            install_macos_reopen_handler(&handle);
-            place_floating_bottom_right(&handle);
-            #[cfg(target_os = "macos")]
-            if let Some(quick) = handle.get_window("quick-capture") {
-                strip_native_window_chrome(&quick);
+            {
+                macos::install_reopen(&handle);
+                if let Some(capture) = handle.get_window("quick-capture") {
+                    macos::strip_chrome(&capture);
+                }
             }
-            if let Err(error) = register_shortcuts(&handle, DesktopSettings {
-                quick_capture_shortcut: default_quick_shortcut(),
-                floating_shortcut: default_floating_shortcut(),
-                main_window_shortcut: default_main_shortcut(),
-                click_through_shortcut: default_click_through_shortcut(),
-                floating_always_on_top: true,
-                floating_click_through: false,
-            }) {
+            park_orb(&handle);
+            if let Err(error) = bind_hotkeys(
+                &handle,
+                DesktopPrefs {
+                    quick_capture_shortcut: shortcut_capture(),
+                    floating_shortcut: shortcut_orb(),
+                    main_window_shortcut: shortcut_main(),
+                    click_through_shortcut: shortcut_passthrough(),
+                    floating_always_on_top: true,
+                    floating_click_through: false,
+                },
+            ) {
                 eprintln!("{error}");
             }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            load_app_data,
-            save_app_data,
-            create_backup,
-            export_app_data,
-            import_app_data,
-            show_window,
-            hide_window,
-            set_floating_click_through,
-            set_floating_always_on_top,
-            configure_desktop
+            vault_read,
+            vault_write,
+            vault_snapshot,
+            vault_export,
+            vault_import,
+            window_reveal,
+            window_dismiss,
+            orb_passthrough,
+            orb_pinned,
+            desktop_apply
         ])
         .build(tauri::generate_context!())
         .expect("启动留白 Todo 失败");

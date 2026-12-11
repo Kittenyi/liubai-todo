@@ -1,32 +1,33 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { CalendarDays, CornerDownLeft, Hash, X } from 'lucide-vue-next'
-import { parseTaskInput } from '@/domain/parser'
-import { hideCurrentWindow, listenCurrentWindowFocus, listenTaskChanged } from '@/services/runtime'
-import { useTodoStore } from '@/stores/todo'
+import { minuteText, spokenDay } from '@/core/clock'
+import { readDraft } from '@/core/parse'
+import { dismissCurrentWindow, onVaultChanged, onWindowFocus } from '@/services/bridge'
+import { useTodoStore } from '@/store/todo'
 
 const store = useTodoStore()
 const value = ref('')
 const input = ref<HTMLInputElement | null>(null)
-const parsed = computed(() => parseTaskInput(value.value))
-let unlistenFocus: (() => void) | null = null
-let unlistenTaskChanged: (() => void) | null = null
+const draft = computed(() => readDraft(value.value))
+let stopFocus: (() => void) | null = null
+let stopVault: (() => void) | null = null
 
 function focusInput() {
   void nextTick(() => input.value?.focus({ preventScroll: true }))
 }
 
 function cancel() {
-  if (!store.settings.draftRecovery) value.value = ''
-  void hideCurrentWindow()
+  if (!store.prefs.draftRecovery) value.value = ''
+  void dismissCurrentWindow()
 }
 
 async function submit(keepOpen = false) {
-  const task = store.addTask(value.value, 'quick-capture')
+  const task = store.add(value.value, 'capture')
   if (!task) return
   value.value = ''
   await store.persistNow()
-  if (!keepOpen) await hideCurrentWindow()
+  if (!keepOpen) await dismissCurrentWindow()
   else await nextTick(() => input.value?.focus())
 }
 
@@ -40,15 +41,15 @@ function onKeydown(event: KeyboardEvent) {
 
 onMounted(async () => {
   focusInput()
-  unlistenFocus = await listenCurrentWindowFocus((focused) => {
+  stopFocus = await onWindowFocus((focused) => {
     if (focused) focusInput()
   })
-  unlistenTaskChanged = await listenTaskChanged(focusInput)
+  stopVault = await onVaultChanged(focusInput)
 })
 
 onUnmounted(() => {
-  unlistenFocus?.()
-  unlistenTaskChanged?.()
+  stopFocus?.()
+  stopVault?.()
 })
 </script>
 
@@ -71,13 +72,14 @@ onUnmounted(() => {
           aria-label="现在要做什么"
           @keydown="onKeydown"
         />
-        <button type="button" :disabled="!parsed.title" @click="submit(false)"><CornerDownLeft :size="15" />记录</button>
+        <button type="button" :disabled="!draft.text" @click="submit(false)"><CornerDownLeft :size="15" />记录</button>
       </div>
       <div class="capture-meta">
-        <span v-if="parsed.scheduledDate"><CalendarDays :size="12" />{{ parsed.scheduledDate }}</span>
-        <span v-for="tag in parsed.tags" :key="tag"><Hash :size="12" />{{ tag }}</span>
-        <span v-if="parsed.priority" class="priority">{{ '!'.repeat(parsed.priority) }} 优先</span>
-        <span v-if="!parsed.scheduledDate && !parsed.tags.length && !parsed.priority">“明天”、“15:00”、#标签 或 !优先级</span>
+        <span v-if="draft.day"><CalendarDays :size="12" />{{ spokenDay(draft.day) }}</span>
+        <span v-for="label in draft.labels" :key="label"><Hash :size="12" />{{ label }}</span>
+        <span v-if="draft.weight" class="priority">{{ '!'.repeat(draft.weight) }} 优先</span>
+        <span v-if="draft.minute !== null">{{ minuteText(draft.minute) }}</span>
+        <span v-if="!draft.day && !draft.labels.length && !draft.weight && draft.minute === null">“明天”、“15:00”、#标签 或 !优先级</span>
         <kbd>Enter 记录 · Shift+Enter 继续 · Esc 关闭</kbd>
       </div>
     </div>

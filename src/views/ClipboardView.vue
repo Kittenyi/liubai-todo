@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { Check, Clipboard, ClipboardPaste, Copy, Image, Trash2 } from 'lucide-vue-next'
-import type { ClipboardEntry } from '@/domain/clipboard'
-import { contentFromPaste, copyClipboardContent, readClipboardContent } from '@/services/clipboard'
-import { useClipboardStore } from '@/stores/clipboard'
+import type { ClipEntry } from '@/core/clip'
+import { fromPaste, readClipboard, writeClipboard } from '@/services/clipboard-io'
+import { useClipboardStore } from '@/store/clipboard'
 
 const store = useClipboardStore()
 const pasteArea = ref<HTMLTextAreaElement | null>(null)
@@ -21,7 +21,7 @@ function feedback(message: string, isError = false) {
   failed.value = isError
 }
 
-async function save(read: () => ReturnType<typeof readClipboardContent>) {
+async function save(read: () => ReturnType<typeof readClipboard>) {
   if (busy.value) return
   saving.value = true
   feedback('')
@@ -37,20 +37,20 @@ async function save(read: () => ReturnType<typeof readClipboardContent>) {
 
 function paste(event: ClipboardEvent) {
   event.preventDefault()
-  if (event.clipboardData) void save(() => contentFromPaste(event.clipboardData!))
+  if (event.clipboardData) void save(() => fromPaste(event.clipboardData!))
 }
 
 async function read() {
-  await save(readClipboardContent)
+  await save(readClipboard)
   pasteArea.value?.focus()
 }
 
-async function copy(entry: ClipboardEntry) {
+async function copy(entry: ClipEntry) {
   if (copyingId.value) return
   copyingId.value = entry.id
   copiedId.value = ''
   try {
-    await copyClipboardContent(entry)
+    await writeClipboard(entry)
     copiedId.value = entry.id
     feedback('已复制，可粘贴到其他应用。')
   } catch {
@@ -60,7 +60,7 @@ async function copy(entry: ClipboardEntry) {
   }
 }
 
-async function remove(entry: ClipboardEntry) {
+async function remove(entry: ClipEntry) {
   if (deletingId.value) return
   deletingId.value = entry.id
   try {
