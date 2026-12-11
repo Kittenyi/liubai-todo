@@ -1,0 +1,255 @@
+/**
+ * 存档的读写边界：负责「从磁盘上拿到的任何东西」到 `Vault` 的转换。
+ *
+ * 历史版本（原浮光 Todo 的 version: 1 结构）在这里一次性翻译成新记录，
+ * 之后所有代码只认 `TaskRecord`，不再出现两套字段。
+ */
+
+import { dayKey, dayOfIso, minuteOfIso, stamp } from './clock'
+import {
+  LIST_SEED,
+  PREF_DEFAULTS,
+  SCHEMA_ID,
+  type Bucket,
+  type ListRecord,
+  type Origin,
+  type Prefs,
+  type TaskRecord,
+  type Vault,
+  type Weight,
+} from './schema'
+import type { Draft } from './parse'
+
+const LEGACY_BUCKET: Record<string, Bucket> = {
+  inbox: 'inbox',
+  active: 'plan',
+  completed: 'done',
+  archived: 'shelf',
+  deleted: 'trash',
+}
+
+const LEGACY_ORIGIN: Record<string, Origin> = {
+  'quick-capture': 'capture',
+  main: 'main',
+  floating: 'orb',
+  import: 'import',
+}
+
+const MAX_TASKS = 100_000
+
+export function emptyVault(now: Date = new Date()): Vault {
+  return {
+    schema: SCHEMA_ID,
+    savedAt: stamp(now),
+    tasks: [],
+    lists: LIST_SEED.map((list) => ({ ...list })),
+    prefs: { ...PREF_DEFAULTS },
+  }
+}
+
+/** 新建一条记录。只给了时刻没给日期时，默认排到今天。 */
+export function makeTask(draft: Draft, origin: Origin, now: Date = new Date()): TaskRecord | null {
+  const body = draft.text.trim()
+  if (!body) return null
+  const day = draft.day ?? (draft.minute !== null ? dayKey(now) : null)
+  const when = stamp(now)
+  return {
+    id: crypto.randomUUID(),
+    text: body,
+    detail: '',
+    bucket: day ? 'plan' : 'inbox',
+    weight: draft.weight,
+    labels: draft.labels,
+    plan: { day, minute: day ? draft.minute : null },
+    rank: now.getTime(),
+    pinned: false,
+    origin,
+    rev: 1,
+    trail: { created: when, touched: when, done: null, shelved: null, dropped: null },
+  }
+}
+
+function asText(value: unknown, fallback = ''): string {
+  return typeof value === 'string' ? value : fallback
+}
+
+function asNumber(value: unknown, fallback = 0): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback
+}
+
+function asBool(value: unknown): boolean {
+  return value === true
+}
+
+function asLabels(value: unknown): string[] {
+  if (!Array.isArray(value)) return []
+  return [...new Set(value.filter((item): item is string => typeof item === 'string' && item.length > 0))]
+}
+
+function asBucket(value: unknown): Bucket {
+  return value === 'inbox' || value === 'plan' || value === 'done' || value === 'shelf' || value === 'trash'
+    ? value
+    : 'inbox'
+}
+
+function asWeight(value: unknown): Weight {
+  const weight = Math.trunc(asNumber(value))
+  if (weight <= 0) return 0
+  return Math.min(weight, 3) as Weight
+}
+
+function asList(value: unknown, fallback: ListRecord): ListRecord {
+  const item = (value ?? {}) as Record<string, unknown>
+  return {
+    id: asText(item.id, fallback.id),
+    name: asText(item.name, fallback.name),
+    tone: asText(item.tone ?? item.color, fallback.tone),
+    glyph: asText(item.glyph ?? item.icon, fallback.glyph),
+    order: asNumber(item.order ?? item.sortOrder, fallback.order),
+    dropped: asBool(item.dropped) || Boolean(item.deletedAt),
+  }
+}
+
+/** 原版记录 → 新记录。字段名、状态枚举、时间戳组织方式全部换掉。 */
+function fromLegacyTask(value: unknown): TaskRecord | null {
+  const item = (value ?? {}) as Record<string, unknown>
+  const id = asText(item.id)
+  const body = asText(item.title).trim()
+  if (!id || !body) return null
+
+  const due = asText(item.dueAt) || null
+  const scheduled = asText(item.scheduledDate) || null
+  const day = scheduled ?? dayOfIso(due)
+  const minute = minuteOfIso(due)
+  const status = asText(item.status)
+
+  return {
+    id,
+    text: body,
+    detail: asText(item.notes),
+    bucket: LEGACY_BUCKET[status] ?? 'inbox',
+    weight: asWeight(item.priority),
+    labels: asLabels(item.tags),
+    plan: { day, minute },
+    rank: asNumber(item.sortOrder),
+    pinned: asBool(item.pinned),
+    origin: LEGACY_ORIGIN[asText(item.source)] ?? 'main',
+    rev: Math.max(1, Math.trunc(asNumber(item.revision, 1))),
+    trail: {
+      created: asText(item.createdAt, stamp()),
+      touched: asText(item.updatedAt, stamp()),
+      done: asText(item.completedAt) || null,
+      shelved: asText(item.archivedAt) || null,
+      dropped: asText(item.deletedAt) || null,
+    },
+  }
+}
+
+function normalizeTask(value: unknown): TaskRecord | null {
+  const item = (value ?? {}) as Record<string, unknown>
+  const id = asText(item.id)
+  const body = asText(item.text ?? item.title).trim()
+  if (!id || !body) return null
+  const plan = (item.plan ?? {}) as Record<string, unknown>
+  const trail = (item.trail ?? {}) as Record<string, unknown>
+  const when = stamp()
+  return {
+    id,
+    text: body,
+    detail: asText(item.detail ?? item.notes),
+    bucket: asBucket(item.bucket),
+    weight: asWeight(item.weight ?? item.priority),
+    labels: asLabels(item.labels ?? item.tags),
+    plan: {
+      day: asText(plan.day ?? item.scheduledDate) || null,
+      minute: typeof plan.minute === 'number' ? plan.minute : minuteOfIso(asText(item.dueAt) || null),
+    },
+    rank: asNumber(item.rank ?? item.sortOrder),
+    pinned: asBool(item.pinned),
+    origin: LEGACY_ORIGIN[asText(item.origin ?? item.source)] ?? (asText(item.origin, 'main') as Origin),
+    rev: Math.max(1, Math.trunc(asNumber(item.rev ?? item.revision, 1))),
+    trail: {
+      created: asText(trail.created ?? item.createdAt, when),
+      touched: asText(trail.touched ?? item.updatedAt, when),
+      done: asText(trail.done ?? item.completedAt) || null,
+      shelved: asText(trail.shelved ?? item.archivedAt) || null,
+      dropped: asText(trail.dropped ?? item.deletedAt) || null,
+    },
+  }
+}
+
+function collectTasks(values: unknown[]): TaskRecord[] {
+  const seen = new Set<string>()
+  const tasks: TaskRecord[] = []
+  for (const value of values.slice(0, MAX_TASKS)) {
+    const task = normalizeTask(value)
+    if (!task || seen.has(task.id)) continue
+    seen.add(task.id)
+    tasks.push(task)
+  }
+  return tasks
+}
+
+function normalizePrefs(value: unknown): Prefs {
+  const source = (value ?? {}) as Record<string, unknown>
+  const merged: Prefs = { ...PREF_DEFAULTS }
+  for (const key of Object.keys(PREF_DEFAULTS) as Array<keyof Prefs>) {
+    const candidate = source[key]
+    if (candidate === undefined || typeof candidate !== typeof PREF_DEFAULTS[key]) continue
+    ;(merged as unknown as Record<string, unknown>)[key] = candidate
+  }
+  return merged
+}
+
+function normalizeLists(value: unknown): ListRecord[] {
+  if (!Array.isArray(value) || !value.length) return LIST_SEED.map((list) => ({ ...list }))
+  return value.slice(0, 50).map((item, index) => asList(item, LIST_SEED[index] ?? LIST_SEED[0]))
+}
+
+/** 读到的是不是上一代的 version: 1 结构（需要立刻写回新格式）。 */
+export function isLegacyArchive(raw: unknown): boolean {
+  if (!raw || typeof raw !== 'object') return false
+  const source = raw as Record<string, unknown>
+  return typeof source.schema !== 'string' && (source.version === 1 || Array.isArray(source.tasks))
+}
+
+/** 磁盘内容 → Vault。无法识别的输入退化为空存档，不抛异常打断启动。 */export function readVault(raw: unknown, now: Date = new Date()): Vault {
+  if (!raw || typeof raw !== 'object') return emptyVault(now)
+  const source = raw as Record<string, unknown>
+  const tasks = Array.isArray(source.tasks) ? source.tasks : []
+  const isCurrent = typeof source.schema === 'string' && source.schema.startsWith('liubai.todo/')
+  const isLegacy = source.version === 1 || (!isCurrent && tasks.length > 0)
+  if (!isCurrent && !isLegacy) return emptyVault(now)
+
+  return {
+    schema: SCHEMA_ID,
+    savedAt: asText(source.savedAt, stamp(now)),
+    tasks: isCurrent ? collectTasks(tasks) : tasks.map(fromLegacyTask).filter((task): task is TaskRecord => task !== null),
+    lists: normalizeLists(source.lists),
+    prefs: normalizePrefs(source.prefs ?? source.settings),
+  }
+}
+
+/** 按偏好的归档策略，把已完成且到期该收起的记录挪到 shelf。 */
+export function archiveSettled(vault: Vault, now: Date = new Date()): Vault {
+  const policy = vault.prefs.autoArchive
+  if (policy === 'never') return vault
+  let changed = false
+  const tasks = vault.tasks.map((task) => {
+    if (task.bucket !== 'done' || !task.trail.done) return task
+    const settledAt = new Date(task.trail.done).getTime()
+    const shouldArchive = policy === 'immediately'
+      || (policy === '7-days' && now.getTime() - settledAt >= 7 * 86_400_000)
+      || (policy === 'next-day' && (dayOfIso(task.trail.done) ?? '') < dayKey(now))
+    if (!shouldArchive) return task
+    changed = true
+    const when = stamp(now)
+    return {
+      ...task,
+      bucket: 'shelf' as Bucket,
+      rev: task.rev + 1,
+      trail: { ...task.trail, shelved: when, touched: when },
+    }
+  })
+  return changed ? { ...vault, tasks } : vault
+}

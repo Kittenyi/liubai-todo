@@ -1,0 +1,161 @@
+/**
+ * 状态变更只有一个入口：`reduce(vault, command)`。
+ *
+ * 视图不直接改记录，store 也不散落十几个「顺手改一下」的方法；
+ * 想加行为就加一个 command，然后在 reducer 里写清楚它对记录做了什么。
+ * reducer 返回新对象，旧引用保持不变，方便回滚和测试。
+ */
+
+import { dayKey, stamp } from './clock'
+import { makeTask } from './vault'
+import { openTasks } from './select'
+import type { Draft } from './parse'
+import type { Bucket, Origin, Prefs, TaskRecord, Vault, Weight } from './schema'
+
+export interface EditPatch {
+  text?: string
+  detail?: string
+  weight?: Weight
+  day?: string | null
+  minute?: number | null
+}
+
+export type Command =
+  | { type: 'add'; draft: Draft; origin: Origin }
+  | { type: 'toggle'; id: string }
+  | { type: 'edit'; id: string; patch: EditPatch }
+  | { type: 'move'; id: string; to: 'inbox' | 'today' }
+  | { type: 'shelve'; id: string }
+  | { type: 'drop'; id: string }
+  | { type: 'revive'; id: string }
+  | { type: 'pin'; id: string }
+  | { type: 'rank'; id: string; beforeId: string | null }
+  | { type: 'purge'; id: string }
+  | { type: 'clear-trash' }
+  | { type: 'prefs'; patch: Partial<Prefs> }
+  | { type: 'replace'; vault: Vault }
+
+function rewrite(vault: Vault, id: string, change: (task: TaskRecord, now: string) => TaskRecord, now: string): Vault {
+  let touched = false
+  const tasks = vault.tasks.map((task) => {
+    if (task.id !== id) return task
+    touched = true
+    const next = change(task, now)
+    return next === task ? task : { ...next, rev: task.rev + 1, trail: { ...next.trail, touched: now } }
+  })
+  return touched ? { ...vault, tasks } : vault
+}
+
+function settle(task: TaskRecord, bucket: Bucket, now: string): TaskRecord {
+  if (bucket === 'done') return { ...task, bucket, trail: { ...task.trail, done: now, shelved: null } }
+  if (bucket === 'shelf') return { ...task, bucket, trail: { ...task.trail, shelved: now } }
+  if (bucket === 'trash') return { ...task, bucket, trail: { ...task.trail, dropped: now } }
+  return { ...task, bucket }
+}
+
+function revive(task: TaskRecord): TaskRecord {
+  return {
+    ...task,
+    bucket: task.plan.day ? 'plan' : 'inbox',
+    trail: { ...task.trail, done: null, shelved: null, dropped: null },
+  }
+}
+
+/** 在两个邻居之间取中点，避免整列表重排。 */
+function rankBetween(vault: Vault, id: string, beforeId: string | null): number | null {
+  const queue = openTasks(vault).filter((task) => task.id !== id)
+  const index = beforeId ? queue.findIndex((task) => task.id === beforeId) : queue.length
+  if (index < 0) return null
+  const above = queue[index - 1]?.rank ?? 0
+  const below = queue[index]?.rank ?? above + 2000
+  return above + (below - above) / 2
+}
+
+export function reduce(vault: Vault, command: Command, at: Date = new Date()): Vault {
+  const now = stamp(at)
+
+  switch (command.type) {
+    case 'add': {
+      const task = makeTask(command.draft, command.origin, at)
+      if (!task) return vault
+      return { ...vault, tasks: [...vault.tasks, task] }
+    }
+
+    case 'toggle':
+      return rewrite(vault, command.id, (task) => {
+        if (task.bucket === 'done' || task.bucket === 'shelf') return revive(task)
+        const next = settle(task, 'done', now)
+        return vault.prefs.autoArchive === 'immediately' ? settle(next, 'shelf', now) : next
+      }, now)
+
+    case 'edit':
+      return rewrite(vault, command.id, (task) => {
+        const patch = command.patch
+        const next: TaskRecord = { ...task }
+        if (typeof patch.text === 'string' && patch.text.trim()) next.text = patch.text.trim()
+        if (typeof patch.detail === 'string') next.detail = patch.detail
+        if (typeof patch.weight === 'number') next.weight = patch.weight
+        if (patch.day !== undefined || patch.minute !== undefined) {
+          const day = patch.day !== undefined ? patch.day : task.plan.day
+          const minute = patch.minute !== undefined ? patch.minute : task.plan.minute
+          next.plan = { day, minute: day ? minute : null }
+          // 只有还没落地的记录才跟着计划时间换 bucket，已完成的保持原位。
+          if (task.bucket === 'inbox' || task.bucket === 'plan') {
+            next.bucket = next.plan.day ? 'plan' : 'inbox'
+          }
+        }
+        return next
+      }, now)
+
+    case 'move':
+      return rewrite(vault, command.id, (task) => {
+        if (command.to === 'today') {
+          return {
+            ...task,
+            bucket: task.bucket === 'done' || task.bucket === 'shelf' ? task.bucket : 'plan',
+            plan: { day: dayKey(at), minute: task.plan.minute },
+            trail: { ...task.trail, done: null, shelved: null, dropped: null },
+          }
+        }
+        return {
+          ...task,
+          bucket: task.bucket === 'done' || task.bucket === 'shelf' ? task.bucket : 'inbox',
+          plan: { day: null, minute: null },
+          trail: { ...task.trail, done: null, shelved: null, dropped: null },
+        }
+      }, now)
+
+    case 'shelve':
+      return rewrite(vault, command.id, (task) => settle(task, 'shelf', now), now)
+
+    case 'drop':
+      return rewrite(vault, command.id, (task) => settle(task, 'trash', now), now)
+
+    case 'revive':
+      return rewrite(vault, command.id, (task) => revive(task), now)
+
+    case 'pin':
+      return rewrite(vault, command.id, (task) => ({ ...task, pinned: !task.pinned }), now)
+
+    case 'rank': {
+      const rank = rankBetween(vault, command.id, command.beforeId)
+      if (rank === null) return vault
+      return rewrite(vault, command.id, (task) => ({ ...task, rank }), now)
+    }
+
+    case 'purge':
+      return { ...vault, tasks: vault.tasks.filter((task) => task.id !== command.id) }
+
+    case 'clear-trash':
+      return { ...vault, tasks: vault.tasks.filter((task) => task.bucket !== 'trash') }
+
+    case 'prefs':
+      return { ...vault, prefs: { ...vault.prefs, ...command.patch } }
+
+    case 'replace':
+      return command.vault
+
+    default:
+      return vault
+  }
+}
