@@ -1,6 +1,7 @@
 # 留白 Todo
 
 [![release](https://img.shields.io/github/v/release/Kittenyi/liubai-todo?label=release&color=b5432a)](https://github.com/Kittenyi/liubai-todo/releases/latest)
+[![CI](https://github.com/Kittenyi/liubai-todo/actions/workflows/ci.yml/badge.svg)](https://github.com/Kittenyi/liubai-todo/actions/workflows/ci.yml)
 [![platform](https://img.shields.io/badge/platform-macOS%20arm64-6b6257)](https://github.com/Kittenyi/liubai-todo/releases/latest)
 
 一枚停在桌面右下角的日期球。点开，才看见今天要做的事；合上，屏幕重新安静下来。
@@ -104,11 +105,13 @@ src-tauri/         窗口、快捷键、文件写入
 
 ```bash
 pnpm install
-npx vite            # 浏览器预览（localhost:1420）
-npx tauri dev       # 桌面调试
-pnpm test           # 单元测试
-npx vue-tsc --noEmit  # 类型检查
+npx vite              # 浏览器预览（localhost:1420）
+npx tauri dev         # 桌面调试
+pnpm test             # 单元测试
+pnpm typecheck        # 类型检查
 ```
+
+提交到 `main` 或开 PR 会触发 CI，跑 `vue-tsc` 与 `vitest`（`.github/workflows/ci.yml`）。
 
 ## 构建
 
