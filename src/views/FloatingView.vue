@@ -157,6 +157,7 @@ function onPointerMove(event: PointerEvent) {
         v-if="adding"
         autofocus
         compact
+        anchor="today"
         source="floating"
         @added="finishAdd"
         @cancel="finishAdd"

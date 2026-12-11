@@ -175,11 +175,12 @@ export const useTodoStore = defineStore('todo', () => {
 
   /* ------------------------------- 命令封装 ------------------------------- */
 
-  function add(raw: string, origin: Origin = 'main'): TaskView | null {
+  /** `day` 是没写日期时的落脚日：在今天视图里录入就排到今天，否则留在收集箱。 */
+  function add(raw: string, origin: Origin = 'main', day: string | null = null): TaskView | null {
     const draft = readDraft(raw)
     if (!draft.text) return null
     const before = vault.value.tasks.length
-    dispatch({ type: 'add', draft, origin })
+    dispatch({ type: 'add', draft, origin, day })
     const created = vault.value.tasks[vault.value.tasks.length - 1]
     return vault.value.tasks.length > before && created ? toView(created) : null
   }

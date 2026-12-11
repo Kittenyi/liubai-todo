@@ -21,7 +21,7 @@ export interface EditPatch {
 }
 
 export type Command =
-  | { type: 'add'; draft: Draft; origin: Origin }
+  | { type: 'add'; draft: Draft; origin: Origin; day?: string | null }
   | { type: 'toggle'; id: string }
   | { type: 'edit'; id: string; patch: EditPatch }
   | { type: 'move'; id: string; to: 'inbox' | 'today' }
@@ -76,7 +76,7 @@ export function reduce(vault: Vault, command: Command, at: Date = new Date()): V
 
   switch (command.type) {
     case 'add': {
-      const task = makeTask(command.draft, command.origin, at)
+      const task = makeTask(command.draft, command.origin, at, command.day ?? null)
       if (!task) return vault
       return { ...vault, tasks: [...vault.tasks, task] }
     }

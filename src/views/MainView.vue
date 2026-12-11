@@ -329,7 +329,12 @@ onBeforeUnmount(() => {
       <ClipboardView v-else-if="activeView === 'clipboard'" />
 
       <template v-else>
-        <QuickAdd v-if="['today', 'inbox', 'all'].includes(activeView)" class="main-quick-add" source="main" />
+        <QuickAdd
+          v-if="['today', 'inbox', 'all'].includes(activeView)"
+          class="main-quick-add"
+          source="main"
+          :anchor="activeView === 'inbox' ? 'inbox' : 'today'"
+        />
 
         <div v-if="currentTasks.length" class="task-sections">
           <section v-if="openTasks.length" class="task-section">

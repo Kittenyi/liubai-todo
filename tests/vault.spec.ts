@@ -35,6 +35,16 @@ describe('makeTask', () => {
   it('rejects empty input', () => {
     expect(makeTask(readDraft('   ', now), 'main', now)).toBeNull()
   })
+
+  it('falls back to the view’s day when no date is written', () => {
+    const task = makeTask(readDraft('买咖啡', now), 'orb', now, '2026-12-11')
+    expect(task).toMatchObject({ bucket: 'plan', plan: { day: '2026-12-11', minute: null } })
+  })
+
+  it('keeps a written date even when a fallback day is given', () => {
+    const task = makeTask(readDraft('明天 交稿', now), 'main', now, '2026-12-11')
+    expect(task?.plan.day).toBe('2026-12-12')
+  })
 })
 
 describe('readVault', () => {

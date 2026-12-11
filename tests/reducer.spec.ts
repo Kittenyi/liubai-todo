@@ -30,6 +30,24 @@ describe('add', () => {
     const vault = emptyVault(now)
     expect(reduce(vault, { type: 'add', draft: readDraft('  ', now), origin: 'main' }, now)).toBe(vault)
   })
+
+  it('lands on the given day when the input carries no date', () => {
+    const after = reduce(
+      emptyVault(now),
+      { type: 'add', draft: readDraft('买咖啡', now), origin: 'orb', day: '2026-12-11' },
+      now,
+    )
+    expect(first(after)).toMatchObject({ bucket: 'plan', plan: { day: '2026-12-11', minute: null } })
+  })
+
+  it('lets a written date win over the given day', () => {
+    const after = reduce(
+      emptyVault(now),
+      { type: 'add', draft: readDraft('明天 交稿', now), origin: 'main', day: '2026-12-11' },
+      now,
+    )
+    expect(first(after).plan.day).toBe('2026-12-12')
+  })
 })
 
 describe('toggle', () => {

@@ -49,11 +49,22 @@ export function emptyVault(now: Date = new Date()): Vault {
   }
 }
 
-/** 新建一条记录。只给了时刻没给日期时，默认排到今天。 */
-export function makeTask(draft: Draft, origin: Origin, now: Date = new Date()): TaskRecord | null {
+/**
+ * 新建一条记录。
+ *
+ * 落点按这个顺序定：输入里写的日期 → 当前视图给的落脚日 → 只写了时刻就排今天 → 收集箱。
+ * `fallbackDay` 是给「今天」这类视图用的：在那儿录入的事情本来就属于那天，
+ * 不该因为没写「今天」两个字就掉进收集箱、从眼前消失。
+ */
+export function makeTask(
+  draft: Draft,
+  origin: Origin,
+  now: Date = new Date(),
+  fallbackDay: string | null = null,
+): TaskRecord | null {
   const body = draft.text.trim()
   if (!body) return null
-  const day = draft.day ?? (draft.minute !== null ? dayKey(now) : null)
+  const day = draft.day ?? fallbackDay ?? (draft.minute !== null ? dayKey(now) : null)
   const when = stamp(now)
   return {
     id: crypto.randomUUID(),

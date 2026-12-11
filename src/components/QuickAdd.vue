@@ -9,10 +9,13 @@ const props = withDefaults(defineProps<{
   autofocus?: boolean
   source?: 'main' | 'floating' | 'quick-capture'
   compact?: boolean
+  /** 没写日期时落到哪里：today 直接排进今天，inbox 留在收集箱。 */
+  anchor?: 'today' | 'inbox'
 }>(), {
   autofocus: false,
   source: 'main',
   compact: false,
+  anchor: 'inbox',
 })
 
 const emit = defineEmits<{
@@ -33,7 +36,7 @@ const hasMeta = computed(() => (
 
 function submit(keepOpen = false) {
   const origin = props.source === 'floating' ? 'orb' : props.source === 'quick-capture' ? 'capture' : 'main'
-  const task = store.add(input.value, origin)
+  const task = store.add(input.value, origin, props.anchor === 'today' ? store.todayKey : null)
   if (!task) return
   input.value = ''
   emit('added')
