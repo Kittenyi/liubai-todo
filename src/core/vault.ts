@@ -190,6 +190,23 @@ function collectTasks(values: unknown[]): TaskRecord[] {
   return tasks
 }
 
+/**
+ * 上一代的默认热键是 ⌘⇧ 一组，会和同时装着的老版本抢同一组组合键。
+ * 这些值不是用户选的，是旧默认值，所以升级时直接换成本代默认的 ⌥⇧。
+ */
+const LEGACY_SHORTCUTS: Record<string, string> = {
+  'CommandOrControl+Shift+Space': 'Alt+Shift+Space',
+  'CmdOrCtrl+Shift+Space': 'Alt+Shift+Space',
+  'CommandOrControl+Shift+T': 'Alt+Shift+T',
+  'CmdOrCtrl+Shift+T': 'Alt+Shift+T',
+  'CommandOrControl+Shift+O': 'Alt+Shift+O',
+  'CmdOrCtrl+Shift+O': 'Alt+Shift+O',
+  'CommandOrControl+Shift+L': 'Alt+Shift+L',
+  'CmdOrCtrl+Shift+L': 'Alt+Shift+L',
+}
+
+const SHORTCUT_KEYS = ['quickCaptureShortcut', 'floatingShortcut', 'mainWindowShortcut', 'clickThroughShortcut'] as const
+
 function normalizePrefs(value: unknown): Prefs {
   const source = (value ?? {}) as Record<string, unknown>
   const merged: Prefs = { ...PREF_DEFAULTS }
@@ -197,6 +214,11 @@ function normalizePrefs(value: unknown): Prefs {
     const candidate = source[key]
     if (candidate === undefined || typeof candidate !== typeof PREF_DEFAULTS[key]) continue
     ;(merged as unknown as Record<string, unknown>)[key] = candidate
+  }
+  for (const key of SHORTCUT_KEYS) {
+    const current = merged[key]
+    const upgraded = LEGACY_SHORTCUTS[current]
+    if (upgraded) merged[key] = upgraded
   }
   return merged
 }
@@ -213,7 +235,8 @@ export function isLegacyArchive(raw: unknown): boolean {
   return typeof source.schema !== 'string' && (source.version === 1 || Array.isArray(source.tasks))
 }
 
-/** 磁盘内容 → Vault。无法识别的输入退化为空存档，不抛异常打断启动。 */export function readVault(raw: unknown, now: Date = new Date()): Vault {
+/** 磁盘内容 → Vault。无法识别的输入退化为空存档，不抛异常打断启动。 */
+export function readVault(raw: unknown, now: Date = new Date()): Vault {
   if (!raw || typeof raw !== 'object') return emptyVault(now)
   const source = raw as Record<string, unknown>
   const tasks = Array.isArray(source.tasks) ? source.tasks : []

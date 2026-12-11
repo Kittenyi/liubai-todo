@@ -109,6 +109,34 @@ describe('readVault', () => {
     expect(vault.prefs.theme).toBe('dark')
     expect('nonsense' in vault.prefs).toBe(false)
   })
+
+  it('moves the previous generation default hotkeys off ⌘⇧', () => {
+    const vault = readVault(
+      {
+        schema: SCHEMA_ID,
+        tasks: [],
+        prefs: {
+          quickCaptureShortcut: 'CommandOrControl+Shift+Space',
+          floatingShortcut: 'CmdOrCtrl+Shift+T',
+          mainWindowShortcut: 'CommandOrControl+Shift+O',
+          clickThroughShortcut: 'CommandOrControl+Shift+L',
+        },
+      },
+      now,
+    )
+    expect(vault.prefs.quickCaptureShortcut).toBe('Alt+Shift+Space')
+    expect(vault.prefs.floatingShortcut).toBe('Alt+Shift+T')
+    expect(vault.prefs.mainWindowShortcut).toBe('Alt+Shift+O')
+    expect(vault.prefs.clickThroughShortcut).toBe('Alt+Shift+L')
+  })
+
+  it('leaves a customised hotkey alone', () => {
+    const vault = readVault(
+      { schema: SCHEMA_ID, tasks: [], prefs: { quickCaptureShortcut: 'Control+Alt+J' } },
+      now,
+    )
+    expect(vault.prefs.quickCaptureShortcut).toBe('Control+Alt+J')
+  })
 })
 
 describe('archiveSettled', () => {

@@ -33,6 +33,14 @@ import {
 const CACHE_KEY = 'liubai.todo.v2'
 const SAVE_DELAY = 120
 
+/** 存档里原样的偏好块，用来判断读入时有没有被升级过。 */
+function storedPrefs(raw: unknown): Record<string, unknown> {
+  if (!raw || typeof raw !== 'object') return {}
+  const source = raw as Record<string, unknown>
+  const block = source.prefs ?? source.settings
+  return block && typeof block === 'object' ? (block as Record<string, unknown>) : {}
+}
+
 /** 界面读取的投影：只带渲染需要的字段，不暴露 trail / plan 这类内部结构。 */
 export interface TaskView {
   id: string
@@ -130,11 +138,20 @@ export const useTodoStore = defineStore('todo', () => {
         loaded = cached ? JSON.parse(cached) : null
       }
       const migrated = isLegacyArchive(loaded)
-      vault.value = archiveSettled(readVault(loaded))
+      const next = archiveSettled(readVault(loaded))
+      // 偏好里旧默认热键会被翻译成新的一组，文件里也得跟着改，不然下次看又是旧的。
+      const prefsDrifted = JSON.stringify(storedPrefs(loaded)) !== JSON.stringify(next.prefs)
+      vault.value = next
       ready.value = true
       cacheLocally()
       // 旧格式读进来只是内存里翻译过，得立刻写回新文件，否则关掉应用就白迁移了。
-      if (migrated) await persistNow(false)
+      if (migrated || prefsDrifted) await persistNow(false)
+      // 桌面层启动时只绑了 Rust 里的默认值，把存档里的偏好（热键、置顶、穿透）推过去。
+      if (inDesktop()) {
+        await applyDesktop(vault.value.prefs).catch((cause) => {
+          error.value = cause instanceof Error ? cause.message : String(cause)
+        })
+      }
     } catch (cause) {
       error.value = cause instanceof Error ? cause.message : String(cause)
       vault.value = emptyVault()
