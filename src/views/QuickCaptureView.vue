@@ -23,7 +23,8 @@ function cancel() {
 }
 
 async function submit(keepOpen = false) {
-  const task = store.add(value.value, 'capture')
+  // 「现在要做什么？」问的就是今天，没写日期就落到今天，写完立刻能在今天里看到。
+  const task = store.add(value.value, 'capture', store.todayKey)
   if (!task) return
   value.value = ''
   await store.persistNow()
