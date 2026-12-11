@@ -1,0 +1,168 @@
+import { describe, expect, it } from 'vitest'
+import { readDraft } from '@/core/parse'
+import { reduce, type Command } from '@/core/reduce'
+import { emptyVault } from '@/core/vault'
+import type { Vault } from '@/core/schema'
+
+const now = new Date(2026, 11, 11, 9, 0, 0)
+
+function withTasks(...lines: string[]): Vault {
+  const built = lines.reduce<Vault>(
+    (vault, line) => reduce(vault, { type: 'add', draft: readDraft(line, now), origin: 'main' }, now),
+    emptyVault(now),
+  )
+  // 同一毫秒创建的记录次序相同，这里给一份明确的初始次序。
+  return { ...built, tasks: built.tasks.map((task, index) => ({ ...task, rank: (index + 1) * 100 })) }
+}
+
+const first = (vault: Vault) => vault.tasks[0]
+
+describe('add', () => {
+  it('appends a record and never mutates the previous vault', () => {
+    const before = emptyVault(now)
+    const after = reduce(before, { type: 'add', draft: readDraft('写周报', now), origin: 'main' }, now)
+    expect(before.tasks).toHaveLength(0)
+    expect(after.tasks).toHaveLength(1)
+    expect(after).not.toBe(before)
+  })
+
+  it('ignores blank input', () => {
+    const vault = emptyVault(now)
+    expect(reduce(vault, { type: 'add', draft: readDraft('  ', now), origin: 'main' }, now)).toBe(vault)
+  })
+})
+
+describe('toggle', () => {
+  it('marks done and stamps the time', () => {
+    const vault = withTasks('写周报')
+    const done = reduce(vault, { type: 'toggle', id: first(vault).id }, now)
+    expect(first(done)).toMatchObject({ bucket: 'done' })
+    expect(first(done).trail.done).toBeTruthy()
+    expect(first(done).rev).toBe(2)
+  })
+
+  it('restores back into the inbox when it never had a day', () => {
+    const vault = withTasks('写周报')
+    const done = reduce(vault, { type: 'toggle', id: first(vault).id }, now)
+    const back = reduce(done, { type: 'toggle', id: first(vault).id }, now)
+    expect(first(back)).toMatchObject({ bucket: 'inbox' })
+    expect(first(back).trail.done).toBeNull()
+  })
+
+  it('archives immediately when the preference says so', () => {
+    const vault = withTasks('写周报')
+    vault.prefs = { ...vault.prefs, autoArchive: 'immediately' }
+    const done = reduce(vault, { type: 'toggle', id: first(vault).id }, now)
+    expect(first(done).bucket).toBe('shelf')
+  })
+})
+
+describe('edit', () => {
+  it('moves an inbox record to the plan bucket once a day is set', () => {
+    const vault = withTasks('写周报')
+    const edited = reduce(vault, { type: 'edit', id: first(vault).id, patch: { day: '2026-12-12' } }, now)
+    expect(first(edited)).toMatchObject({ bucket: 'plan', plan: { day: '2026-12-12', minute: null } })
+  })
+
+  it('drops back to the inbox when the day is cleared', () => {
+    const vault = withTasks('明天 交稿')
+    const edited = reduce(vault, { type: 'edit', id: first(vault).id, patch: { day: null } }, now)
+    expect(first(edited)).toMatchObject({ bucket: 'inbox', plan: { day: null, minute: null } })
+  })
+
+  it('clears the clock when the day goes away', () => {
+    const vault = withTasks('明天 14:00 交稿')
+    const edited = reduce(vault, { type: 'edit', id: first(vault).id, patch: { day: null } }, now)
+    expect(first(edited).plan.minute).toBeNull()
+  })
+
+  it('updates weight and text but ignores an empty title', () => {
+    const vault = withTasks('写周报')
+    const edited = reduce(vault, { type: 'edit', id: first(vault).id, patch: { weight: 3, text: '   ' } }, now)
+    expect(first(edited)).toMatchObject({ weight: 3, text: '写周报' })
+  })
+
+  it('leaves a settled record in place when only the day changes', () => {
+    const vault = withTasks('写周报')
+    const done = reduce(vault, { type: 'toggle', id: first(vault).id }, now)
+    const edited = reduce(done, { type: 'edit', id: first(vault).id, patch: { day: '2026-12-20' } }, now)
+    expect(first(edited).bucket).toBe('done')
+    expect(first(edited).plan.day).toBe('2026-12-20')
+  })
+})
+
+describe('move / shelve / drop / revive', () => {
+  it('moves a record to today', () => {
+    const vault = withTasks('写周报')
+    const moved = reduce(vault, { type: 'move', id: first(vault).id, to: 'today' }, now)
+    expect(first(moved)).toMatchObject({ bucket: 'plan', plan: { day: '2026-12-11' } })
+  })
+
+  it('moves a record back to the inbox', () => {
+    const vault = withTasks('明天 交稿')
+    const moved = reduce(vault, { type: 'move', id: first(vault).id, to: 'inbox' }, now)
+    expect(first(moved)).toMatchObject({ bucket: 'inbox', plan: { day: null, minute: null } })
+  })
+
+  it('shelves and revives', () => {
+    const vault = withTasks('写周报')
+    const shelved = reduce(vault, { type: 'shelve', id: first(vault).id }, now)
+    expect(first(shelved).bucket).toBe('shelf')
+    expect(first(shelved).trail.shelved).toBeTruthy()
+    expect(first(reduce(shelved, { type: 'revive', id: first(vault).id }, now)).bucket).toBe('inbox')
+  })
+
+  it('drops into the trash and purges one record', () => {
+    const vault = withTasks('写周报')
+    const dropped = reduce(vault, { type: 'drop', id: first(vault).id }, now)
+    expect(first(dropped).bucket).toBe('trash')
+    expect(reduce(dropped, { type: 'purge', id: first(vault).id }, now).tasks).toEqual([])
+  })
+
+  it('empties the whole trash', () => {
+    const vault = withTasks('甲', '乙')
+    const dropped = vault.tasks.reduce((acc, task) => reduce(acc, { type: 'drop', id: task.id }, now), vault)
+    expect(reduce(dropped, { type: 'clear-trash' }, now).tasks).toEqual([])
+  })
+})
+
+describe('pin and rank', () => {
+  it('flips the pin flag', () => {
+    const vault = withTasks('写周报')
+    expect(first(reduce(vault, { type: 'pin', id: first(vault).id }, now)).pinned).toBe(true)
+  })
+
+  it('drops a record between its new neighbours', () => {
+    const vault = withTasks('甲', '乙', '丙')
+    const [a, b, c] = vault.tasks
+    const moved = reduce(vault, { type: 'rank', id: c.id, beforeId: b.id }, now)
+    const ranked = moved.tasks.find((task) => task.id === c.id)!
+    expect(ranked.rank).toBeGreaterThan(a.rank)
+    expect(ranked.rank).toBeLessThan(b.rank)
+  })
+
+  it('appends to the end when no neighbour is given', () => {
+    const vault = withTasks('甲', '乙')
+    const [a, b] = vault.tasks
+    const moved = reduce(vault, { type: 'rank', id: a.id, beforeId: null }, now)
+    expect(moved.tasks.find((task) => task.id === a.id)!.rank).toBeGreaterThan(b.rank)
+  })
+})
+
+describe('prefs and replace', () => {
+  it('merges a preference patch', () => {
+    const vault = reduce(emptyVault(now), { type: 'prefs', patch: { theme: 'dark' } }, now)
+    expect(vault.prefs.theme).toBe('dark')
+    expect(vault.prefs.accentColor).toBe('#b5432a')
+  })
+
+  it('swaps the whole vault', () => {
+    const replacement = withTasks('新的一页')
+    expect(reduce(emptyVault(now), { type: 'replace', vault: replacement }, now)).toBe(replacement)
+  })
+
+  it('ignores an unknown command shape', () => {
+    const vault = emptyVault(now)
+    expect(reduce(vault, { type: 'nope' } as unknown as Command, now)).toBe(vault)
+  })
+})

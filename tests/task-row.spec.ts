@@ -1,122 +1,93 @@
-import { createPinia, setActivePinia } from 'pinia'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
+
+vi.mock('@/services/bridge', () => ({
+  inDesktop: () => false,
+  readVault: async () => null,
+  writeVault: async () => undefined,
+  snapshotVault: async () => null,
+  exportVault: async () => null,
+  importVault: async () => null,
+  applyDesktop: async () => undefined,
+  broadcastChanged: async () => undefined,
+}))
+
 import TaskRow from '@/components/TaskRow.vue'
-import { useTodoStore } from '@/stores/todo'
+import { useTodoStore, type TaskView } from '@/store/todo'
 
-describe('task row editing', () => {
-  beforeEach(() => {
-    setActivePinia(createPinia())
-    localStorage.clear()
-    vi.useFakeTimers()
+let pinia: ReturnType<typeof createPinia>
+let store: ReturnType<typeof useTodoStore>
+
+beforeEach(async () => {
+  localStorage.clear()
+  pinia = createPinia()
+  setActivePinia(pinia)
+  store = useTodoStore()
+  await store.initialize()
+})
+
+function mountRow(task: TaskView, props: Record<string, unknown> = {}) {
+  return mount(TaskRow, { props: { task, ...props }, global: { plugins: [pinia] } })
+}
+
+describe('TaskRow', () => {
+  it('renders the text and the weight marks', () => {
+    const task = store.add('!!! 修线上问题', 'main')!
+    const row = mountRow(task)
+    expect(row.find('.task-row__title').text()).toBe('修线上问题')
+    expect(row.find('.task-row__priority').text()).toBe('!!!')
   })
 
-  afterEach(() => {
-    vi.clearAllTimers()
-    vi.useRealTimers()
+  it('completes the task when the check is clicked', async () => {
+    const task = store.add('写周报', 'main')!
+    const row = mountRow(task)
+    await row.find('.task-check').trigger('click')
+    expect(store.doneTasks[0].id).toBe(task.id)
   })
 
-  function setup(raw = '整理资料', compact = false) {
-    const store = useTodoStore()
-    const task = store.addTask(raw)!
-    const wrapper = mount(TaskRow, { props: { task, compact } })
-    return { store, task, wrapper }
-  }
-
-  it('edits priority and local date/time without changing the title, then persists them together', async () => {
-    const { store, task, wrapper } = setup()
-    await wrapper.get('[aria-label="更多操作"]').trigger('click')
-    await wrapper.get('.task-menu__popover button').trigger('click')
-    await wrapper.get('[aria-label="优先级"]').setValue('3')
-    await wrapper.get('[aria-label="任务名称"]').trigger('blur')
-    expect(wrapper.find('form').exists()).toBe(true)
-    expect(task.priority).toBe(0)
-    expect(wrapper.attributes('draggable')).toBe('false')
-    await wrapper.get('[aria-label="日期"]').setValue('2026-09-20')
-    await wrapper.get('[aria-label="时间"]').setValue('00:30')
-    await wrapper.get('form').trigger('submit')
-
-    expect(task).toMatchObject({ title: '整理资料', priority: 3, scheduledDate: '2026-09-20',
-      dueAt: new Date(2026, 8, 20, 0, 30).toISOString(), status: 'active', listId: 'today', revision: 2 })
-    expect(wrapper.find('form').exists()).toBe(false)
-    expect(wrapper.get('.task-row__meta').text()).toContain('9月20日')
-    expect(JSON.parse(localStorage.getItem('floating-todo:data:v1')!).tasks[0]).toMatchObject({ priority: 3, dueAt: task.dueAt })
-    expect(store.activeTasks[0].id).toBe(task.id)
-    wrapper.unmount()
+  it('shows a revive button for trashed tasks', () => {
+    const task = store.add('写周报', 'main')!
+    store.drop(task.id)
+    const row = mountRow(store.trashTasks[0])
+    expect(row.find('[aria-label="恢复"]').exists()).toBe(true)
+    expect(row.find('.task-check').exists()).toBe(false)
   })
 
-  it('loads existing values and preserves timestamp precision when only the title changes', async () => {
-    const { task, wrapper } = setup('!! 今天 整理资料')
-    task.dueAt = new Date(2026, 8, 18, 23, 45, 30, 123).toISOString()
-    task.scheduledDate = '2026-09-18'
-    const dueAt = task.dueAt
-    await wrapper.trigger('dblclick')
-    expect((wrapper.get('[aria-label="优先级"]').element as HTMLSelectElement).value).toBe('2')
-    expect((wrapper.get('[aria-label="日期"]').element as HTMLInputElement).value).toBe('2026-09-18')
-    expect((wrapper.get('[aria-label="时间"]').element as HTMLInputElement).value).toBe('23:45')
-    await wrapper.get('[aria-label="任务名称"]').setValue('  更新资料  ')
-    await wrapper.get('form').trigger('submit')
-    expect(task.title).toBe('更新资料')
-    expect(task.dueAt).toBe(dueAt)
-    wrapper.unmount()
+  it('opens the editor on double click and saves changes', async () => {
+    const task = store.add('写周报', 'main')!
+    const row = mountRow(task)
+    await row.find('.task-row').trigger('dblclick')
+    const input = row.find('input.task-row__edit')
+    expect((input.element as HTMLInputElement).value).toBe('写周报')
+
+    await input.setValue('写月报')
+    await row.find('select').setValue('2')
+    await row.find('form').trigger('submit')
+    expect(store.openTasks[0]).toMatchObject({ text: '写月报', weight: 2 })
   })
 
-  it('can clear only the time, or clear the entire schedule and priority', async () => {
-    const { task, wrapper } = setup('!!! 今天 10:00 整理资料')
-    const date = task.scheduledDate
-    await wrapper.trigger('dblclick')
-    await wrapper.get('[aria-label="时间"]').setValue('')
-    await wrapper.get('form').trigger('submit')
-    expect(task).toMatchObject({ scheduledDate: date, dueAt: null, status: 'active' })
-    await wrapper.trigger('dblclick')
-    await wrapper.get('.task-row__clear-date').trigger('click')
-    await wrapper.get('[aria-label="优先级"]').setValue('0')
-    await wrapper.get('form').trigger('submit')
-    expect(task).toMatchObject({ priority: 0, scheduledDate: null, dueAt: null, status: 'inbox', listId: 'inbox' })
-    wrapper.unmount()
+  it('does not save an empty title', async () => {
+    const task = store.add('写周报', 'main')!
+    const row = mountRow(task)
+    await row.find('.task-row').trigger('dblclick')
+    await row.find('input.task-row__edit').setValue('   ')
+    await row.find('form').trigger('submit')
+    expect(store.openTasks[0].text).toBe('写周报')
   })
 
-  it('discards all draft fields on cancel or Escape, including in compact mode', async () => {
-    const { task, wrapper } = setup('整理资料', true)
-    for (const escape of [false, true]) {
-      await wrapper.trigger('dblclick')
-      await wrapper.get('[aria-label="任务名称"]').setValue('未保存')
-      await wrapper.get('[aria-label="优先级"]').setValue('2')
-      await wrapper.get('[aria-label="日期"]').setValue('2026-09-21')
-      await wrapper.get('[aria-label="时间"]').setValue('09:00')
-      // Double-clicking a form control must not reinitialize the draft.
-      await wrapper.get('[aria-label="任务名称"]').trigger('dblclick')
-      expect((wrapper.get('[aria-label="任务名称"]').element as HTMLInputElement).value).toBe('未保存')
-      if (escape) await wrapper.get('[aria-label="时间"]').trigger('keydown', { key: 'Escape' })
-      else await wrapper.findAll('button').find((button) => button.text() === '取消')!.trigger('click')
-      expect(task).toMatchObject({ title: '整理资料', priority: 0, scheduledDate: null, dueAt: null, revision: 1 })
-      expect(wrapper.find('form').exists()).toBe(false)
-    }
-    wrapper.unmount()
+  it('moves a planned task back to the inbox from the menu', async () => {
+    const task = store.add('明天 交稿', 'main')!
+    const row = mountRow(task)
+    await row.find('[aria-label="更多操作"]').trigger('click')
+    const move = row.findAll('.task-menu__popover button').find((button) => button.text().includes('移到收集箱'))
+    await move!.trigger('click')
+    expect(store.inboxTasks[0].id).toBe(task.id)
   })
 
-  it('rejects blank titles and does not save while confirming Chinese IME input', async () => {
-    const { task, wrapper } = setup()
-    await wrapper.trigger('dblclick')
-    await wrapper.get('[aria-label="任务名称"]').setValue('   ')
-    await wrapper.get('form').trigger('submit')
-    expect(wrapper.find('form').exists()).toBe(true)
-    expect(task.title).toBe('整理资料')
-    await wrapper.get('[aria-label="任务名称"]').setValue('新名称')
-    await wrapper.get('[aria-label="任务名称"]').trigger('keydown', { key: 'Enter', isComposing: true })
-    expect(wrapper.find('form').exists()).toBe(true)
-    expect(task.title).toBe('整理资料')
-    wrapper.unmount()
-  })
-
-  it('keeps completed tasks completed when rescheduling', async () => {
-    const { store, task, wrapper } = setup('今天 整理资料')
-    store.completeTask(task.id)
-    const completedAt = task.completedAt
-    await wrapper.trigger('dblclick')
-    await wrapper.get('[aria-label="日期"]').setValue('2026-09-22')
-    await wrapper.get('form').trigger('submit')
-    expect(task).toMatchObject({ scheduledDate: '2026-09-22', status: 'completed', completedAt })
-    wrapper.unmount()
+  it('shows the clock time in compact mode', () => {
+    const task = store.add('15:00 打电话', 'main')!
+    const row = mountRow(task, { compact: true })
+    expect(row.find('.task-row__time').text()).toBe('15:00')
   })
 })

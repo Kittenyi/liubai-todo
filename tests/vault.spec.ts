@@ -1,0 +1,143 @@
+import { describe, expect, it } from 'vitest'
+import { readDraft } from '@/core/parse'
+import { SCHEMA_ID } from '@/core/schema'
+import { archiveSettled, emptyVault, makeTask, readVault } from '@/core/vault'
+
+const now = new Date(2026, 11, 11, 9, 0, 0)
+
+describe('emptyVault', () => {
+  it('carries the schema id and the two seed lists', () => {
+    const vault = emptyVault(now)
+    expect(vault.schema).toBe(SCHEMA_ID)
+    expect(vault.tasks).toEqual([])
+    expect(vault.lists.map((list) => list.id)).toEqual(['inbox', 'today'])
+    expect(vault.prefs.autoArchive).toBe('next-day')
+  })
+})
+
+describe('makeTask', () => {
+  it('puts an undated task in the inbox', () => {
+    const task = makeTask(readDraft('买咖啡', now), 'main', now)
+    expect(task).toMatchObject({ text: '买咖啡', bucket: 'inbox', plan: { day: null, minute: null } })
+  })
+
+  it('plans a dated task for that day', () => {
+    const task = makeTask(readDraft('明天 交稿', now), 'orb', now)
+    expect(task?.bucket).toBe('plan')
+    expect(task?.plan).toEqual({ day: '2026-12-12', minute: null })
+  })
+
+  it('assumes today when only a clock time is given', () => {
+    const task = makeTask(readDraft('15:00 打电话', now), 'capture', now)
+    expect(task?.plan).toEqual({ day: '2026-12-11', minute: 900 })
+  })
+
+  it('rejects empty input', () => {
+    expect(makeTask(readDraft('   ', now), 'main', now)).toBeNull()
+  })
+})
+
+describe('readVault', () => {
+  it('returns an empty vault for garbage', () => {
+    expect(readVault(null, now).tasks).toEqual([])
+    expect(readVault('nope', now).tasks).toEqual([])
+  })
+
+  it('reads a current-schema vault as is', () => {
+    const vault = emptyVault(now)
+    const task = makeTask(readDraft('保留我', now), 'main', now)!
+    vault.tasks = [task]
+    const restored = readVault(JSON.parse(JSON.stringify(vault)), now)
+    expect(restored.tasks[0]).toMatchObject({ id: task.id, text: '保留我', bucket: 'inbox' })
+  })
+
+  it('translates the legacy version 1 layout', () => {
+    const legacy = {
+      version: 1,
+      updatedAt: '2026-12-01T00:00:00.000Z',
+      settings: { autoArchive: 'never', accentColor: '#123456' },
+      lists: [{ id: 'inbox', name: '收集箱', color: '#aaa', icon: 'inbox', sortOrder: 0, deletedAt: null }],
+      tasks: [{
+        id: 'legacy-1',
+        title: '旧任务',
+        notes: '备注',
+        status: 'active',
+        priority: 2,
+        listId: 'today',
+        tags: ['工作'],
+        scheduledDate: '2026-12-05',
+        dueAt: new Date(2026, 11, 5, 10, 30).toISOString(),
+        completedAt: null,
+        archivedAt: null,
+        deletedAt: null,
+        sortOrder: 42,
+        pinned: true,
+        source: 'quick-capture',
+        createdAt: '2026-12-01T00:00:00.000Z',
+        updatedAt: '2026-12-02T00:00:00.000Z',
+        revision: 7,
+      }],
+    }
+
+    const vault = readVault(legacy, now)
+    expect(vault.tasks).toHaveLength(1)
+    expect(vault.tasks[0]).toMatchObject({
+      id: 'legacy-1',
+      text: '旧任务',
+      detail: '备注',
+      bucket: 'plan',
+      weight: 2,
+      labels: ['工作'],
+      rank: 42,
+      pinned: true,
+      origin: 'capture',
+      rev: 7,
+      plan: { day: '2026-12-05', minute: 630 },
+    })
+    expect(vault.prefs.autoArchive).toBe('never')
+    expect(vault.prefs.accentColor).toBe('#123456')
+    expect(vault.prefs.theme).toBe('system')
+  })
+
+  it('drops legacy tasks without id or title', () => {
+    const vault = readVault({ version: 1, tasks: [{ id: '', title: '无主' }, { id: 'x', title: '  ' }] }, now)
+    expect(vault.tasks).toEqual([])
+  })
+
+  it('ignores unknown pref keys and keeps defaults', () => {
+    const vault = readVault({ schema: SCHEMA_ID, tasks: [], prefs: { nonsense: 1, theme: 'dark' } }, now)
+    expect(vault.prefs.theme).toBe('dark')
+    expect('nonsense' in vault.prefs).toBe(false)
+  })
+})
+
+describe('archiveSettled', () => {
+  const settled = (doneAt: string) => {
+    const vault = emptyVault(now)
+    const task = makeTask(readDraft('已完成的事', now), 'main', now)!
+    vault.tasks = [{ ...task, bucket: 'done', trail: { ...task.trail, done: doneAt } }]
+    return vault
+  }
+
+  it('shelves yesterday’s finished work under the next-day policy', () => {
+    const vault = archiveSettled(settled('2026-12-10T12:00:00.000Z'), now)
+    expect(vault.tasks[0].bucket).toBe('shelf')
+    expect(vault.tasks[0].trail.shelved).toBeTruthy()
+  })
+
+  it('leaves today’s finished work alone', () => {
+    const vault = archiveSettled(settled('2026-12-11T01:00:00.000Z'), now)
+    expect(vault.tasks[0].bucket).toBe('done')
+  })
+
+  it('respects the never policy', () => {
+    const source = settled('2020-01-01T00:00:00.000Z')
+    source.prefs = { ...source.prefs, autoArchive: 'never' }
+    expect(archiveSettled(source, now).tasks[0].bucket).toBe('done')
+  })
+
+  it('keeps the same object when nothing changes', () => {
+    const source = settled('2026-12-11T01:00:00.000Z')
+    expect(archiveSettled(source, now)).toBe(source)
+  })
+})
