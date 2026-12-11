@@ -1,0 +1,122 @@
+{
+  "build": {
+    "beforeDevCommand": "npx vite",
+    "beforeBuildCommand": "npx vite build",
+    "devPath": "http://localhost:1420",
+    "distDir": "../dist",
+    "withGlobalTauri": false
+  },
+  "package": {
+    "productName": "留白 Todo",
+    "version": "0.1.0"
+  },
+  "tauri": {
+    "allowlist": {
+      "all": false,
+      "dialog": {
+        "open": true,
+        "save": true
+      },
+      "globalShortcut": {
+        "all": true
+      },
+      "path": {
+        "all": true
+      },
+      "window": {
+        "all": false,
+        "close": true,
+        "hide": true,
+        "show": true,
+        "setFocus": true,
+        "setAlwaysOnTop": true,
+        "setIgnoreCursorEvents": true,
+        "setSize": true,
+        "setPosition": true,
+        "setResizable": true,
+        "startDragging": true
+      }
+    },
+    "bundle": {
+      "active": true,
+      "category": "Productivity",
+      "copyright": "© 2026 Floating Todo",
+      "identifier": "com.local.liubaitodo",
+      "icon": [
+        "icons/32x32.png",
+        "icons/128x128.png",
+        "icons/128x128@2x.png",
+        "icons/icon.icns"
+      ],
+      "longDescription": "留白 Todo：一款纸感、克制的 macOS 悬浮待办，基于浮光 Todo 重构界面。",
+      "macOS": {
+        "minimumSystemVersion": "11.0",
+        "signingIdentity": "-"
+      },
+      "shortDescription": "纸感悬浮待办",
+      "targets": [
+        "app"
+      ]
+    },
+    "macOSPrivateApi": true,
+    "security": {
+      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src ipc: http://ipc.localhost"
+    },
+    "systemTray": {
+      "iconPath": "icons/trayTemplate.png",
+      "iconAsTemplate": true
+    },
+    "updater": {
+      "active": false
+    },
+    "windows": [
+      {
+        "label": "main",
+        "title": "留白 Todo",
+        "width": 1000,
+        "height": 720,
+        "minWidth": 780,
+        "minHeight": 540,
+        "center": true,
+        "decorations": true,
+        "resizable": true,
+        "transparent": false,
+        "visible": true,
+        "hiddenTitle": true
+      },
+      {
+        "label": "quick-capture",
+        "url": "index.html?window=quick-capture",
+        "title": "快速记录",
+        "width": 600,
+        "height": 152,
+        "minWidth": 460,
+        "minHeight": 132,
+        "center": true,
+        "alwaysOnTop": true,
+        "decorations": false,
+        "focus": true,
+        "resizable": false,
+        "skipTaskbar": true,
+        "transparent": true,
+        "visible": false
+      },
+      {
+        "label": "floating",
+        "url": "index.html?window=floating",
+        "title": "今日待办",
+        "width": 80,
+        "height": 80,
+        "minWidth": 80,
+        "minHeight": 80,
+        "maxWidth": 520,
+        "alwaysOnTop": true,
+        "decorations": false,
+        "resizable": true,
+        "skipTaskbar": true,
+        "transparent": true,
+        "visible": true
+      }
+    ]
+  }
+}
