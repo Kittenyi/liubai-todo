@@ -1,8 +1,18 @@
 # 留白 Todo
 
+[![release](https://img.shields.io/github/v/release/Kittenyi/liubai-todo?label=release&color=b5432a)](https://github.com/Kittenyi/liubai-todo/releases/latest)
+[![platform](https://img.shields.io/badge/platform-macOS%20arm64-6b6257)](https://github.com/Kittenyi/liubai-todo/releases/latest)
+
 一枚停在桌面右下角的日期球。点开，才看见今天要做的事；合上，屏幕重新安静下来。
 
 macOS 桌面应用，本地优先：不登录、不联网、不上传，数据只写在这台机器的应用数据目录里。
+
+## 下载
+
+从 [Releases](https://github.com/Kittenyi/liubai-todo/releases/latest) 取 `liubai-todo_x.y.z_arm64.dmg`，打开后把「留白 Todo」拖进 Applications。
+
+本地 ad-hoc 签名、未做 Apple 公证，首次打开会被 Gatekeeper 拦一下：Finder 里右键 → 打开，或执行
+`xattr -dr com.apple.quarantine /Applications/留白\ Todo.app`。仅支持 Apple Silicon。
 
 ## 它长什么样
 
