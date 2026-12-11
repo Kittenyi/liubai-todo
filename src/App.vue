@@ -28,7 +28,7 @@ onUnmounted(() => stopWatching?.())
 </script>
 
 <template>
-  <div v-if="!store.ready" class="app-loading"><span>留</span><p>正在铺开纸张…</p></div>
+  <div v-if="!store.ready" class="app-loading"><span>册</span><p>正在铺开纸张…</p></div>
   <QuickCaptureView v-else-if="label === 'quick-capture'" />
   <FloatingView v-else-if="label === 'floating'" />
   <MainView v-else />

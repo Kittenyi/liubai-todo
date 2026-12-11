@@ -75,9 +75,9 @@ describe('todo store', () => {
     await store.initialize()
     store.add('写周报', 'main')
     await store.persistNow()
-    const cached = JSON.parse(localStorage.getItem('liubai.todo.v2') ?? '{}')
+    const cached = JSON.parse(localStorage.getItem('roster.vault.v2') ?? '{}')
     expect(cached.tasks).toHaveLength(1)
-    expect(cached.schema).toContain('liubai.todo/')
+    expect(cached.schema).toContain('roster.vault/')
   })
 
   it('empties the trash and keeps the rest', async () => {

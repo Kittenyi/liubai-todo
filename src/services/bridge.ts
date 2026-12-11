@@ -50,7 +50,7 @@ function downloadJson(vault: Vault, filename: string): string {
 }
 
 export async function exportVault(vault: Vault): Promise<string | null> {
-  const filename = `留白Todo-${new Date().toISOString().slice(0, 10)}.json`
+  const filename = `roster-${new Date().toISOString().slice(0, 10)}.json`
   if (!inDesktop()) return downloadJson(vault, filename)
   const { save } = await import('@tauri-apps/api/dialog')
   const path = await save({ defaultPath: filename, filters: [{ name: 'JSON', extensions: ['json'] }] })

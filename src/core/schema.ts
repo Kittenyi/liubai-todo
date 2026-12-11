@@ -1,12 +1,18 @@
 /**
- * 留白 Todo 的持久化契约。
+ * 册（Roster）的持久化契约。
  *
  * 记录只描述「这一件事现在处在哪个阶段」，不保存派生状态：
  * 是否逾期、今天还剩几件，全部由 select 层在读取时算出来。
  */
 
 /** 存档标识。改动字段语义时递增末尾数字，并在 vault.ts 里补一条迁移。 */
-export const SCHEMA_ID = 'liubai.todo/2'
+export const SCHEMA_ID = 'roster.vault/2'
+
+/** 标识的族名，用来判断「是不是自家的存档」。 */
+export const SCHEMA_FAMILY = 'roster.vault/'
+
+/** 改名前写出的标识。读到这些一律按新结构重写，用户不用管。 */
+export const LEGACY_SCHEMA_PREFIXES = ['liubai.todo/']
 
 /** 一件事情的五个去处。 */
 export type Bucket = 'inbox' | 'plan' | 'done' | 'shelf' | 'trash'

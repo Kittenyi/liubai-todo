@@ -56,7 +56,7 @@ describe('desktop bridge contract', () => {
   })
 
   it('guards the archive with a schema prefix', () => {
-    expect(rust).toContain('const SCHEMA_PREFIX: &str = "liubai.todo/";')
+    expect(rust).toContain('const SCHEMA_PREFIX: &str = "roster.vault/";')
     expect(rust).toContain('fn guard_vault')
   })
 
@@ -66,7 +66,7 @@ describe('desktop bridge contract', () => {
   })
 
   it('keeps the single-instance lock on a user-writable path', () => {
-    expect(rust).toContain('com.local.liubaitodo.lock')
+    expect(rust).toContain('one.royi.roster.lock')
     expect(rust).toContain('std::env::temp_dir()')
   })
 

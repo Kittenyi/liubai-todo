@@ -68,7 +68,7 @@ async function toggleAlwaysOnTop(enabled: boolean) {
     <section class="settings-card">
       <div class="settings-card__heading">
         <Keyboard :size="17" />
-        <div><h2>快捷键</h2><p>从任何应用把留白叫出来。</p></div>
+        <div><h2>快捷键</h2><p>从任何应用把册叫出来。</p></div>
       </div>
       <label class="setting-row setting-row--text"><span><strong>快速记录</strong></span><input :value="store.prefs.quickCaptureShortcut" @change="update('quickCaptureShortcut', ($event.target as HTMLInputElement).value)" /></label>
       <label class="setting-row setting-row--text"><span><strong>显示悬浮窗</strong></span><input :value="store.prefs.floatingShortcut" @change="update('floatingShortcut', ($event.target as HTMLInputElement).value)" /></label>
@@ -115,7 +115,7 @@ async function toggleAlwaysOnTop(enabled: boolean) {
           <Upload :size="14" />{{ activeDataAction === 'import' ? '导入中…' : '导入 JSON' }}
         </button>
       </div>
-      <p class="settings-footnote">留白 Todo · 数据只保存在本机应用数据目录，导出格式为可读 JSON。</p>
+      <p class="settings-footnote">册 · 数据只保存在本机应用数据目录，导出格式为可读 JSON。</p>
     </section>
 
     <Transition name="toast">

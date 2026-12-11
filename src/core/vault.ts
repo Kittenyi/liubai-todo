@@ -7,8 +7,10 @@
 
 import { dayKey, dayOfIso, minuteOfIso, stamp } from './clock'
 import {
+  LEGACY_SCHEMA_PREFIXES,
   LIST_SEED,
   PREF_DEFAULTS,
+  SCHEMA_FAMILY,
   SCHEMA_ID,
   type Bucket,
   type ListRecord,
@@ -228,11 +230,14 @@ function normalizeLists(value: unknown): ListRecord[] {
   return value.slice(0, 50).map((item, index) => asList(item, LIST_SEED[index] ?? LIST_SEED[0]))
 }
 
-/** 读到的是不是上一代的 version: 1 结构（需要立刻写回新格式）。 */
+/** 读到的是不是需要立刻写回新格式的旧存档：上一代 version: 1，或改名前的标识。 */
 export function isLegacyArchive(raw: unknown): boolean {
   if (!raw || typeof raw !== 'object') return false
   const source = raw as Record<string, unknown>
-  return typeof source.schema !== 'string' && (source.version === 1 || Array.isArray(source.tasks))
+  if (typeof source.schema === 'string') {
+    return LEGACY_SCHEMA_PREFIXES.some((prefix) => (source.schema as string).startsWith(prefix))
+  }
+  return source.version === 1 || Array.isArray(source.tasks)
 }
 
 /** 磁盘内容 → Vault。无法识别的输入退化为空存档，不抛异常打断启动。 */
@@ -240,7 +245,9 @@ export function readVault(raw: unknown, now: Date = new Date()): Vault {
   if (!raw || typeof raw !== 'object') return emptyVault(now)
   const source = raw as Record<string, unknown>
   const tasks = Array.isArray(source.tasks) ? source.tasks : []
-  const isCurrent = typeof source.schema === 'string' && source.schema.startsWith('liubai.todo/')
+  const schema = typeof source.schema === 'string' ? source.schema : ''
+  const isCurrent = schema.startsWith(SCHEMA_FAMILY)
+    || LEGACY_SCHEMA_PREFIXES.some((prefix) => schema.startsWith(prefix))
   const isLegacy = source.version === 1 || (!isCurrent && tasks.length > 0)
   if (!isCurrent && !isLegacy) return emptyVault(now)
 

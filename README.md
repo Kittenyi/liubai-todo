@@ -1,19 +1,21 @@
-# 留白 Todo
+# 册 Roster
 
-[![release](https://img.shields.io/github/v/release/Kittenyi/liubai-todo?label=release&color=b5432a)](https://github.com/Kittenyi/liubai-todo/releases/latest)
-[![CI](https://github.com/Kittenyi/liubai-todo/actions/workflows/ci.yml/badge.svg)](https://github.com/Kittenyi/liubai-todo/actions/workflows/ci.yml)
-[![platform](https://img.shields.io/badge/platform-macOS%20arm64-6b6257)](https://github.com/Kittenyi/liubai-todo/releases/latest)
+[![release](https://img.shields.io/github/v/release/Kittenyi/roster?label=release&color=b5432a)](https://github.com/Kittenyi/roster/releases/latest)
+[![CI](https://github.com/Kittenyi/roster/actions/workflows/ci.yml/badge.svg)](https://github.com/Kittenyi/roster/actions/workflows/ci.yml)
+[![platform](https://img.shields.io/badge/platform-macOS%20arm64-6b6257)](https://github.com/Kittenyi/roster/releases/latest)
 
 一枚停在桌面右下角的日期球。点开，才看见今天要做的事；合上，屏幕重新安静下来。
 
 macOS 桌面应用，本地优先：不登录、不联网、不上传，数据只写在这台机器的应用数据目录里。
 
+> 册，是名册的册。每天该做的几件事，记在一本册子上，做完就划掉。
+
 ## 下载
 
-从 [Releases](https://github.com/Kittenyi/liubai-todo/releases/latest) 取 `liubai-todo_x.y.z_arm64.dmg`，打开后把「留白 Todo」拖进 Applications。
+从 [Releases](https://github.com/Kittenyi/roster/releases/latest) 取 `roster_x.y.z_arm64.dmg`，打开后把「册」拖进 Applications。
 
 本地 ad-hoc 签名、未做 Apple 公证，首次打开会被 Gatekeeper 拦一下：Finder 里右键 → 打开，或执行
-`xattr -dr com.apple.quarantine /Applications/留白\ Todo.app`。仅支持 Apple Silicon。
+`xattr -dr com.apple.quarantine /Applications/册.app`。仅支持 Apple Silicon。
 
 ## 它长什么样
 
@@ -75,7 +77,7 @@ src-tauri/         窗口、快捷键、文件写入
 
 ```json
 {
-  "schema": "liubai.todo/2",
+  "schema": "roster.vault/2",
   "savedAt": "2026-12-11T13:00:00.000Z",
   "tasks": [
     {
@@ -99,7 +101,9 @@ src-tauri/         窗口、快捷键、文件写入
 ```
 
 `bucket` 五个取值：`inbox` 收集箱、`plan` 已排期、`done` 已完成、`shelf` 归档、`trash` 回收站。
-旧版本（`version: 1`）的存档在读取时自动翻译成上面的结构，不需要手动处理。
+
+旧存档不需要手动处理：`liubai.todo/2`（改名前）与更早的 `version: 1` 都在读取时翻译成上面的结构，
+并立刻用新标识写回。
 
 ## 开发
 
@@ -120,16 +124,24 @@ npx vite build
 npx tauri build
 ```
 
-产物：`src-tauri/target/release/bundle/macos/留白 Todo.app`
+产物：`src-tauri/target/release/bundle/macos/册.app`
 
 本地 ad-hoc 签名，未做 Apple 公证，首次打开需要在 Finder 里右键 → 打开。
 
 ## 数据位置
 
 ```
-~/Library/Application Support/com.local.liubaitodo/
+~/Library/Application Support/one.royi.roster/
   vault.json      当前存档（原子写入）
   snapshots/      手动备份，保留最近 30 份
 ```
 
-剪贴板条目存在 WebView 的 IndexedDB（`liubai-clipboard`），因为图片是 base64，不适合塞进 JSON。
+从旧版本升级时，首次启动会把 `com.local.liubaitodo/vault.json`（或更早的 `com.local.floatingtodo/`）
+自动搬到新目录，不需要手动迁移。旧目录会保留，确认无误后可自行删除。
+
+剪贴板条目存在 WebView 的 IndexedDB（`roster-clipboard`），因为图片是 base64，不适合塞进 JSON。
+
+## 图标
+
+纸底朱砂，一套图形两个用途：Dock 用「三条清单」，菜单栏用同构的 22px 模板图（`trayTemplate.png`，
+跟随系统深浅色自动反色）。母版在 `src-tauri/icons/icon.png`，改动后用 `npx tauri icon` 重新生成全套。

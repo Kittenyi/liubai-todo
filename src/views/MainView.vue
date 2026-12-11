@@ -52,7 +52,7 @@ const titles: Record<ViewKey, { title: string; eyebrow: string; subtitle: string
   completed: { title: '已完成', eyebrow: '历史', subtitle: '每一步都值得被记住。' },
   archived: { title: '归档', eyebrow: '安静存放', subtitle: '完成之后，收进抽屉里。' },
   deleted: { title: '回收站', eyebrow: '可恢复', subtitle: '删除的任务会先在这里停留。' },
-  settings: { title: '设置', eyebrow: '偏好', subtitle: '让留白更适合你的工作方式。' },
+  settings: { title: '设置', eyebrow: '偏好', subtitle: '让册更适合你的工作方式。' },
   clipboard: { title: '剪贴板', eyebrow: '暂存', subtitle: '把刚复制的内容放在手边。' },
 }
 
@@ -191,8 +191,8 @@ onBeforeUnmount(() => {
   <div class="main-shell">
     <header class="app-header" data-tauri-drag-region>
       <div class="app-header__lead" data-tauri-drag-region>
-        <span class="wordmark">留白</span>
-        <span class="wordmark__sub">LIUBAI</span>
+        <span class="wordmark">册</span>
+        <span class="wordmark__sub">ROSTER</span>
       </div>
 
       <nav class="nav-tabs" aria-label="任务导航">

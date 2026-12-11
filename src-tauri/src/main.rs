@@ -1,4 +1,4 @@
-// 留白 Todo 的桌面外壳。
+// 册（Roster）的桌面外壳。
 //
 // 三件事：把存档安全地写在磁盘上、把窗口摆到该在的位置、把全局快捷键
 // 分派给对应动作。前端只管界面与数据，窗口和文件都在这里。
@@ -25,7 +25,11 @@ const ORB_SIZE: f64 = 80.0;
 const VAULT_FILE: &str = "vault.json";
 const LEGACY_FILE: &str = "floating-todo.json";
 const SNAPSHOT_DIR: &str = "snapshots";
-const SCHEMA_PREFIX: &str = "liubai.todo/";
+const SCHEMA_PREFIX: &str = "roster.vault/";
+/// 改名前写出的存档标识。只用于读取与导入，写回时一律用新标识。
+const LEGACY_SCHEMA_PREFIX: &str = "liubai.todo/";
+/// 改名前的应用数据目录名，按新到旧排列。
+const LEGACY_DIRS: [&str; 2] = ["com.local.liubaitodo", "com.local.floatingtodo"];
 const MAX_TASKS: usize = 100_000;
 const MAX_TITLE_CHARS: usize = 10_000;
 const MAX_IMPORT_BYTES: u64 = 50 * 1024 * 1024;
@@ -87,7 +91,32 @@ enum HotkeyAction {
 fn app_dir<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
     let dir = app.path_resolver().app_data_dir().ok_or("无法获取应用数据目录")?;
     fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    adopt_legacy_vault(&dir);
     Ok(dir)
+}
+
+/// 换过应用标识之后，数据目录跟着换了名字。第一次启动时把旧目录里的存档
+/// 搬过来，用户看不到「任务全没了」这一幕。找不到就什么都不做。
+fn adopt_legacy_vault(dir: &Path) {
+    let target = dir.join(VAULT_FILE);
+    if target.exists() {
+        return;
+    }
+    let Some(parent) = dir.parent() else { return };
+    for name in LEGACY_DIRS {
+        let legacy = parent.join(name);
+        for file in [VAULT_FILE, LEGACY_FILE] {
+            let source = legacy.join(file);
+            if !source.exists() {
+                continue;
+            }
+            let Ok(bytes) = fs::read(&source) else { continue };
+            if fs::write(&target, &bytes).is_ok() {
+                eprintln!("已把 {name}/{file} 迁入新存档目录");
+                return;
+            }
+        }
+    }
 }
 
 fn vault_path<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
@@ -107,7 +136,7 @@ fn encode(vault: &Value) -> Result<Vec<u8>, String> {
 
 fn guard_vault(vault: &Value) -> Result<(), String> {
     let schema = vault.get("schema").and_then(Value::as_str).unwrap_or_default();
-    if !schema.starts_with(SCHEMA_PREFIX) {
+    if !(schema.starts_with(SCHEMA_PREFIX) || schema.starts_with(LEGACY_SCHEMA_PREFIX)) {
         return Err(format!("存档标识不正确，期望以 {SCHEMA_PREFIX} 开头"));
     }
     let tasks = vault.get("tasks").and_then(Value::as_array).ok_or("存档缺少 tasks 数组")?;
@@ -193,19 +222,28 @@ fn bind_hotkeys<R: Runtime>(app: &AppHandle<R>, prefs: DesktopPrefs) -> Result<(
     ];
 
     let mut bound = Vec::with_capacity(plan.len());
+    let mut failures = Vec::new();
     for (combo, action) in plan {
         let handle = app.clone();
         let label = combo.clone();
-        app.global_shortcut_manager()
+        // 单个组合被别的应用占用时只记下来，不影响其余热键——整批失败等于全瘫。
+        match app
+            .global_shortcut_manager()
             .register(&combo, move || handle_hotkey(&handle, action))
-            .map_err(|error| format!("快捷键 {label} 注册失败：{error}"))?;
-        bound.push(combo);
+        {
+            Ok(()) => bound.push(combo),
+            Err(error) => failures.push(format!("{label}（{error}）")),
+        }
     }
 
     if let Ok(mut slot) = registry.0.lock() {
         *slot = bound;
     }
-    Ok(())
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("以下快捷键被占用：{}", failures.join("、")))
+    }
 }
 
 /// 悬浮球启动时贴到主屏右下角；尺寸由 tauri.conf.json 固定，这里只算位置。
@@ -325,7 +363,7 @@ fn vault_snapshot(app: AppHandle, vault: Value) -> Result<String, String> {
     let dir = app_dir(&app)?.join(SNAPSHOT_DIR);
     fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
 
-    let name = format!("liubai-{}.json", Local::now().format("%Y%m%d-%H%M%S"));
+    let name = format!("roster-{}.json", Local::now().format("%Y%m%d-%H%M%S"));
     let path = dir.join(name);
     write_atomic(&path, &encode(&vault)?)?;
 
@@ -415,7 +453,7 @@ fn desktop_apply(app: AppHandle, prefs: DesktopPrefs) -> Result<(), String> {
 
 fn tray() -> SystemTray {
     let menu = SystemTrayMenu::new()
-        .add_item(CustomMenuItem::new("main", "打开留白 Todo"))
+        .add_item(CustomMenuItem::new("main", "打开册"))
         .add_item(CustomMenuItem::new("capture", "快速记录"))
         .add_item(CustomMenuItem::new("orb", "显示 / 隐藏悬浮球"))
         .add_native_item(tauri::SystemTrayMenuItem::Separator)
@@ -425,7 +463,7 @@ fn tray() -> SystemTray {
 
 fn main() {
     // 锁必须放在用户可写目录：LaunchServices 启动应用时工作目录是 `/`。
-    let lock_path = std::env::temp_dir().join("com.local.liubaitodo.lock");
+    let lock_path = std::env::temp_dir().join("one.royi.roster.lock");
     let guard = single_instance::SingleInstance::new(lock_path.to_string_lossy().as_ref())
         .expect("创建单实例锁失败");
     if !guard.is_single() {
@@ -498,7 +536,7 @@ fn main() {
             desktop_apply
         ])
         .build(tauri::generate_context!())
-        .expect("启动留白 Todo 失败");
+        .expect("启动册失败");
 
     app.run(|_handle, _event| {});
 }

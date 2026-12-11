@@ -30,7 +30,7 @@ import {
   writeVault,
 } from '@/services/bridge'
 
-const CACHE_KEY = 'liubai.todo.v2'
+const CACHE_KEY = 'roster.vault.v2'
 const SAVE_DELAY = 120
 
 /** 存档里原样的偏好块，用来判断读入时有没有被升级过。 */

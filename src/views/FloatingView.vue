@@ -133,7 +133,7 @@ function onPointerMove(event: PointerEvent) {
     <template v-else>
       <header class="floating-header">
         <div class="floating-header__title">
-          <span class="floating-logo">留</span>
+          <span class="floating-logo">册</span>
           <div>
             <strong>今天</strong>
             <small>{{ headline }}</small>
@@ -181,14 +181,14 @@ function onPointerMove(event: PointerEvent) {
         <TaskRow v-for="task in active" :key="task.id" :task="task" compact />
         <div v-if="!active.length && !adding" class="floating-empty">
           <template v-if="!total">
-            <span class="floating-empty__mark">留</span>
+            <span class="floating-empty__mark">册</span>
             <strong>今天还没有安排</strong>
             <small>点下方「添加任务」记一件小事</small>
           </template>
           <template v-else>
             <span>✓</span>
             <strong>今天的任务都完成了</strong>
-            <small>留一点空白给自己</small>
+            <small>把今天记在一本册子上</small>
           </template>
         </div>
       </div>

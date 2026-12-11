@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { readDraft } from '@/core/parse'
 import { SCHEMA_ID } from '@/core/schema'
-import { archiveSettled, emptyVault, makeTask, readVault } from '@/core/vault'
+import { archiveSettled, emptyVault, isLegacyArchive, makeTask, readVault } from '@/core/vault'
 
 const now = new Date(2026, 11, 11, 9, 0, 0)
 
@@ -167,5 +167,42 @@ describe('archiveSettled', () => {
   it('keeps the same object when nothing changes', () => {
     const source = settled('2026-12-11T01:00:00.000Z')
     expect(archiveSettled(source, now)).toBe(source)
+  })
+})
+
+describe('renamed schema', () => {
+  const legacy = {
+    schema: 'liubai.todo/2',
+    savedAt: '2026-12-11T10:00:00.000Z',
+    tasks: [
+      {
+        id: 'a1',
+        text: '改名前的任务',
+        detail: '',
+        bucket: 'inbox',
+        weight: 0,
+        labels: [],
+        plan: { day: null, minute: null },
+        rank: 1000,
+        pinned: false,
+        origin: 'main',
+        rev: 1,
+        trail: { created: '2026-12-11T01:00:00.000Z', touched: '2026-12-11T01:00:00.000Z', done: null, shelved: null, dropped: null },
+      },
+    ],
+    lists: [],
+    prefs: {},
+  }
+
+  it('reads an archive written before the rename', () => {
+    const vault = readVault(legacy, now)
+    expect(vault.tasks).toHaveLength(1)
+    expect(vault.tasks[0].text).toBe('改名前的任务')
+    expect(vault.schema).toBe(SCHEMA_ID)
+  })
+
+  it('marks it as legacy so it gets rewritten with the new id', () => {
+    expect(isLegacyArchive(legacy)).toBe(true)
+    expect(isLegacyArchive({ schema: SCHEMA_ID, tasks: [] })).toBe(false)
   })
 })

@@ -57,7 +57,7 @@ onUnmounted(() => {
   <div class="capture-stage">
     <div class="capture-card">
       <div class="capture-card__top" data-tauri-drag-region>
-        <span>留白 · 快速记录</span>
+        <span>册 · 快速记录</span>
         <button type="button" aria-label="关闭" @click="cancel"><X :size="14" /></button>
       </div>
       <div class="capture-input">

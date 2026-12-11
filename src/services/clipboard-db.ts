@@ -5,7 +5,7 @@
 
 import { hasContent, normalizeContent, type ClipEntry } from '@/core/clip'
 
-const DB_NAME = 'liubai-clipboard'
+const DB_NAME = 'roster-clipboard'
 const STORE = 'clips'
 const DB_VERSION = 1
 
