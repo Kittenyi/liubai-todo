@@ -1,0 +1,397 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import {
+  Archive,
+  Check,
+  ChevronDown,
+  Clipboard,
+  Inbox,
+  MoreHorizontal,
+  Search,
+  Settings,
+  SlidersHorizontal,
+  Trash2,
+} from 'lucide-vue-next'
+import type { Task } from '@/domain/task'
+import { useTodoStore } from '@/stores/todo'
+import QuickAdd from '@/components/QuickAdd.vue'
+import TaskRow from '@/components/TaskRow.vue'
+import SettingsPanel from '@/components/SettingsPanel.vue'
+import ClipboardView from '@/views/ClipboardView.vue'
+
+const store = useTodoStore()
+type ViewKey = 'today' | 'inbox' | 'all' | 'completed' | 'archived' | 'deleted' | 'settings' | 'clipboard'
+const activeView = ref<ViewKey>('today')
+const search = ref('')
+const showCompleted = ref(true)
+type StatusFilter = 'all' | 'open' | 'completed'
+type PriorityFilter = 'all' | 0 | 1 | 2 | 3
+type SortMode = 'smart' | 'newest' | 'due' | 'title'
+const statusFilter = ref<StatusFilter>('all')
+const priorityFilter = ref<PriorityFilter>('all')
+const pinnedOnly = ref(false)
+const sortMode = ref<SortMode>('smart')
+const filterOpen = ref(false)
+const moreOpen = ref(false)
+const clearDeletedDialogOpen = ref(false)
+const clearingDeleted = ref(false)
+const actionsElement = ref<HTMLElement | null>(null)
+
+const nav = [
+  { key: 'today' as const, label: '今天' },
+  { key: 'inbox' as const, label: '收集箱' },
+  { key: 'all' as const, label: '全部' },
+  { key: 'completed' as const, label: '已完成' },
+  { key: 'archived' as const, label: '归档' },
+  { key: 'deleted' as const, label: '回收站' },
+]
+
+const titles: Record<ViewKey, { title: string; eyebrow: string; subtitle: string }> = {
+  today: { title: '今天', eyebrow: '', subtitle: '专注当下，一件一件完成。' },
+  inbox: { title: '收集箱', eyebrow: '未安排', subtitle: '先记下来，稍后再决定什么时候做。' },
+  all: { title: '全部任务', eyebrow: '进行中', subtitle: '所有还没落地的事项。' },
+  completed: { title: '已完成', eyebrow: '历史', subtitle: '每一步都值得被记住。' },
+  archived: { title: '归档', eyebrow: '安静存放', subtitle: '完成之后，收进抽屉里。' },
+  deleted: { title: '回收站', eyebrow: '可恢复', subtitle: '删除的任务会先在这里停留。' },
+  settings: { title: '设置', eyebrow: '偏好', subtitle: '让留白更适合你的工作方式。' },
+  clipboard: { title: '剪贴板', eyebrow: '暂存', subtitle: '把刚复制的内容放在手边。' },
+}
+
+const todayLabel = computed(() => {
+  const now = new Date()
+  const date = now.toLocaleDateString('zh-CN', { month: 'long', day: 'numeric' })
+  const weekday = now.toLocaleDateString('zh-CN', { weekday: 'long' })
+  return `${date} · ${weekday}`
+})
+
+const sourceTasks = computed<Task[]>(() => {
+  switch (activeView.value) {
+    case 'today':
+      return store.todayTasks
+    case 'inbox':
+      return store.activeTasks.filter((task) => task.status === 'inbox')
+    case 'all':
+      return store.activeTasks
+    case 'completed':
+      return store.completedTasks
+    case 'archived':
+      return store.archivedTasks
+    case 'deleted':
+      return store.deletedTasks
+    default:
+      return []
+  }
+})
+
+const currentTasks = computed<Task[]>(() => {
+  let result = [...sourceTasks.value]
+  if (statusFilter.value === 'open') {
+    result = result.filter((task) => task.status === 'active' || task.status === 'inbox')
+  } else if (statusFilter.value === 'completed') {
+    result = result.filter((task) => task.status === 'completed')
+  }
+  if (priorityFilter.value !== 'all') result = result.filter((task) => task.priority === priorityFilter.value)
+  if (pinnedOnly.value) result = result.filter((task) => task.pinned)
+
+  const needle = search.value.trim().toLocaleLowerCase()
+  if (needle) {
+    result = result.filter((task) => `${task.title} ${task.notes} ${task.tags.join(' ')}`.toLocaleLowerCase().includes(needle))
+  }
+
+  if (sortMode.value === 'newest') {
+    result.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+  } else if (sortMode.value === 'due') {
+    result.sort((a, b) => (a.dueAt ?? '9999').localeCompare(b.dueAt ?? '9999'))
+  } else if (sortMode.value === 'title') {
+    result.sort((a, b) => a.title.localeCompare(b.title, 'zh-CN'))
+  }
+  return result
+})
+
+const openTasks = computed(() => currentTasks.value.filter((task) => task.status === 'active' || task.status === 'inbox'))
+const doneTasks = computed(() => currentTasks.value.filter((task) => task.status === 'completed'))
+const activeFilterCount = computed(() => (
+  Number(statusFilter.value !== 'all') + Number(priorityFilter.value !== 'all') + Number(pinnedOnly.value)
+))
+const showList = computed(() => !['settings', 'clipboard', 'archived', 'deleted'].includes(activeView.value))
+
+const sortLabels: Record<SortMode, string> = {
+  smart: '智能排序',
+  newest: '最近创建',
+  due: '截止时间',
+  title: '任务名称',
+}
+
+function switchView(key: ViewKey) {
+  activeView.value = key
+  search.value = ''
+  resetFilters()
+  filterOpen.value = false
+  moreOpen.value = false
+  clearDeletedDialogOpen.value = false
+}
+
+async function confirmClearDeleted() {
+  clearingDeleted.value = true
+  try {
+    await store.clearDeletedTasks()
+    clearDeletedDialogOpen.value = false
+  } finally {
+    clearingDeleted.value = false
+  }
+}
+
+function toggleFilter() {
+  filterOpen.value = !filterOpen.value
+  moreOpen.value = false
+}
+
+function toggleMore() {
+  moreOpen.value = !moreOpen.value
+  filterOpen.value = false
+}
+
+function resetFilters() {
+  statusFilter.value = 'all'
+  priorityFilter.value = 'all'
+  pinnedOnly.value = false
+}
+
+function setSort(mode: SortMode) {
+  sortMode.value = mode
+  moreOpen.value = false
+}
+
+function closeActionMenus(event: MouseEvent) {
+  if (!actionsElement.value?.contains(event.target as Node)) {
+    filterOpen.value = false
+    moreOpen.value = false
+  }
+}
+
+function closeActionMenusOnEscape(event: KeyboardEvent) {
+  if (event.key !== 'Escape') return
+  filterOpen.value = false
+  moreOpen.value = false
+  if (!clearingDeleted.value) clearDeletedDialogOpen.value = false
+}
+
+onMounted(() => {
+  document.addEventListener('mousedown', closeActionMenus)
+  document.addEventListener('keydown', closeActionMenusOnEscape)
+})
+
+onBeforeUnmount(() => {
+  document.removeEventListener('mousedown', closeActionMenus)
+  document.removeEventListener('keydown', closeActionMenusOnEscape)
+})
+</script>
+
+<template>
+  <div class="main-shell">
+    <header class="app-header" data-tauri-drag-region>
+      <div class="app-header__lead" data-tauri-drag-region>
+        <span class="wordmark">留白</span>
+        <span class="wordmark__sub">LIUBAI</span>
+      </div>
+
+      <nav class="nav-tabs" aria-label="任务导航">
+        <button
+          v-for="item in nav"
+          :key="item.key"
+          type="button"
+          class="nav-tab"
+          :class="{ active: activeView === item.key }"
+          @click="switchView(item.key)"
+        >
+          {{ item.label }}
+          <span v-if="item.key === 'today' && store.openTodayCount" class="nav-tab__count">{{ store.openTodayCount }}</span>
+        </button>
+      </nav>
+
+      <div class="app-header__actions">
+        <label v-if="showList" class="search-box">
+          <Search :size="14" />
+          <input v-model="search" type="search" placeholder="搜索" aria-label="搜索任务" />
+        </label>
+        <button
+          type="button"
+          class="header-button"
+          :class="{ 'is-active': activeView === 'clipboard' }"
+          title="剪贴板"
+          aria-label="剪贴板"
+          @click="switchView('clipboard')"
+        >
+          <Clipboard :size="16" />
+        </button>
+        <button
+          type="button"
+          class="header-button"
+          :class="{ 'is-active': activeView === 'settings' }"
+          title="设置"
+          aria-label="设置"
+          @click="switchView('settings')"
+        >
+          <Settings :size="16" />
+        </button>
+      </div>
+    </header>
+
+    <section class="content-panel">
+      <div class="page-heading">
+        <div class="page-heading__text">
+          <p class="eyebrow">{{ activeView === 'today' ? todayLabel : titles[activeView].eyebrow }}</p>
+          <h1>{{ titles[activeView].title }}</h1>
+          <p class="page-heading__sub">{{ titles[activeView].subtitle }}</p>
+        </div>
+        <div v-if="showList || activeView === 'archived' || activeView === 'deleted'" ref="actionsElement" class="page-heading__actions">
+          <button
+            v-if="activeView === 'deleted'"
+            class="ghost-button danger-button"
+            type="button"
+            :disabled="!store.deletedTasks.length"
+            @click="clearDeletedDialogOpen = true"
+          >
+            <Trash2 :size="14" />清空
+          </button>
+          <template v-if="showList">
+            <div class="heading-action">
+              <button
+                class="ghost-button"
+                :class="{ active: filterOpen || activeFilterCount > 0 }"
+                type="button"
+                :aria-expanded="filterOpen"
+                aria-haspopup="menu"
+                @click="toggleFilter"
+              >
+                <SlidersHorizontal :size="14" />筛选
+                <span v-if="activeFilterCount" class="filter-count">{{ activeFilterCount }}</span>
+              </button>
+              <div v-if="filterOpen" class="heading-popover" role="menu">
+                <template v-if="activeView === 'today'">
+                  <div class="popover-heading">状态</div>
+                  <button
+                    v-for="option in ([['all', '全部'], ['open', '仅待办'], ['completed', '仅已完成']] as const)"
+                    :key="option[0]"
+                    type="button"
+                    :class="{ selected: statusFilter === option[0] }"
+                    @click="statusFilter = option[0]"
+                  >
+                    <span>{{ option[1] }}</span><Check v-if="statusFilter === option[0]" :size="13" />
+                  </button>
+                  <div class="popover-divider"></div>
+                </template>
+                <div class="popover-heading">优先级</div>
+                <button
+                  v-for="option in ([['all', '全部优先级'], [3, 'P3 紧急'], [2, 'P2 高'], [1, 'P1 普通'], [0, '无优先级']] as const)"
+                  :key="option[0]"
+                  type="button"
+                  :class="{ selected: priorityFilter === option[0] }"
+                  @click="priorityFilter = option[0]"
+                >
+                  <span>{{ option[1] }}</span><Check v-if="priorityFilter === option[0]" :size="13" />
+                </button>
+                <div class="popover-divider"></div>
+                <button type="button" :class="{ selected: pinnedOnly }" @click="pinnedOnly = !pinnedOnly">
+                  <span>仅看置顶任务</span><Check v-if="pinnedOnly" :size="13" />
+                </button>
+                <button v-if="activeFilterCount" type="button" class="popover-reset" @click="resetFilters">清除筛选</button>
+              </div>
+            </div>
+            <div class="heading-action">
+              <button
+                class="icon-ghost"
+                :class="{ active: moreOpen || sortMode !== 'smart' }"
+                type="button"
+                aria-label="排序与更多"
+                :aria-expanded="moreOpen"
+                aria-haspopup="menu"
+                @click="toggleMore"
+              ><MoreHorizontal :size="16" /></button>
+              <div v-if="moreOpen" class="heading-popover sort-popover" role="menu">
+                <div class="popover-heading">任务排序</div>
+                <button
+                  v-for="(label, mode) in sortLabels"
+                  :key="mode"
+                  type="button"
+                  :class="{ selected: sortMode === mode }"
+                  @click="setSort(mode)"
+                >
+                  <span>{{ label }}</span><Check v-if="sortMode === mode" :size="13" />
+                </button>
+              </div>
+            </div>
+          </template>
+        </div>
+      </div>
+
+      <SettingsPanel v-if="activeView === 'settings'" />
+      <ClipboardView v-else-if="activeView === 'clipboard'" />
+
+      <template v-else>
+        <QuickAdd v-if="['today', 'inbox', 'all'].includes(activeView)" class="main-quick-add" source="main" />
+
+        <div v-if="currentTasks.length" class="task-sections">
+          <section v-if="openTasks.length" class="task-section">
+            <div class="section-label">
+              <span>待办</span>
+              <span>{{ openTasks.length }}</span>
+            </div>
+            <div class="task-list">
+              <TaskRow v-for="task in openTasks" :key="task.id" :task="task" />
+            </div>
+          </section>
+
+          <section v-if="doneTasks.length" class="task-section">
+            <button type="button" class="section-label section-label--button" @click="showCompleted = !showCompleted">
+              <span><ChevronDown :size="13" :class="{ collapsed: !showCompleted }" />已完成</span>
+              <span>{{ doneTasks.length }}</span>
+            </button>
+            <div v-if="showCompleted" class="task-list task-card--completed">
+              <TaskRow v-for="task in doneTasks" :key="task.id" :task="task" />
+            </div>
+          </section>
+
+          <section v-if="activeView === 'archived' || activeView === 'deleted'" class="task-section">
+            <div class="task-list">
+              <TaskRow v-for="task in currentTasks" :key="task.id" :task="task" />
+            </div>
+          </section>
+        </div>
+
+        <div v-else class="empty-state">
+          <div class="empty-state__icon">
+            <Archive v-if="activeView === 'archived'" :size="22" />
+            <Inbox v-else :size="22" />
+          </div>
+          <h2>{{ search ? '没有找到匹配的任务' : '这里还没有任务' }}</h2>
+          <p>{{ search ? '换个关键词试试。' : '从一个轻松的小目标开始。' }}</p>
+        </div>
+      </template>
+    </section>
+
+    <div
+      v-if="clearDeletedDialogOpen"
+      class="confirm-overlay"
+      role="presentation"
+      @mousedown.self="clearDeletedDialogOpen = false"
+    >
+      <section class="confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="clear-trash-title">
+        <div class="confirm-dialog__icon"><Trash2 :size="20" /></div>
+        <h2 id="clear-trash-title">清空回收站？</h2>
+        <p>回收站中的 {{ store.deletedTasks.length }} 条任务将被永久删除，之后无法找回。</p>
+        <div class="confirm-dialog__actions">
+          <button type="button" :disabled="clearingDeleted" @click="clearDeletedDialogOpen = false">取消</button>
+          <button
+            type="button"
+            class="confirm-dialog__danger"
+            :disabled="clearingDeleted"
+            @click="confirmClearDeleted"
+          >
+            {{ clearingDeleted ? '正在清空…' : '确认清空' }}
+          </button>
+        </div>
+      </section>
+    </div>
+  </div>
+</template>
