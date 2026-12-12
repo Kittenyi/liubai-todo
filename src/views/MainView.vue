@@ -13,6 +13,7 @@ import {
   Trash2,
 } from 'lucide-vue-next'
 import { useTodoStore, type TaskView } from '@/store/todo'
+import type { TrashRetention } from '@/core/schema'
 import QuickAdd from '@/components/QuickAdd.vue'
 import TaskRow from '@/components/TaskRow.vue'
 import SettingsPanel from '@/components/SettingsPanel.vue'
@@ -35,6 +36,16 @@ const moreOpen = ref(false)
 const clearDeletedDialogOpen = ref(false)
 const clearingDeleted = ref(false)
 const actionsElement = ref<HTMLElement | null>(null)
+const selecting = ref(false)
+const selectedIds = ref<string[]>([])
+
+const retentionOptions: Array<{ value: TrashRetention; label: string }> = [
+  { value: '1-day', label: '1 天' },
+  { value: '3-days', label: '3 天' },
+  { value: '7-days', label: '7 天' },
+  { value: '30-days', label: '30 天' },
+  { value: '60-days', label: '60 天' },
+]
 
 const nav = [
   { key: 'today' as const, label: '今天' },
@@ -129,6 +140,37 @@ function switchView(key: ViewKey) {
   filterOpen.value = false
   moreOpen.value = false
   clearDeletedDialogOpen.value = false
+  stopSelecting()
+}
+
+function startSelecting() {
+  showCompleted.value = true
+  selecting.value = true
+  selectedIds.value = []
+}
+
+function stopSelecting() {
+  selecting.value = false
+  selectedIds.value = []
+}
+
+function toggleSelection(id: string) {
+  const ids = selectedIds.value
+  selectedIds.value = ids.includes(id) ? ids.filter((item) => item !== id) : [...ids, id]
+}
+
+function selectAllCompleted() {
+  selectedIds.value = doneTasks.value.map((task) => task.id)
+}
+
+function dropSelected() {
+  if (!selectedIds.value.length) return
+  store.dropMany(selectedIds.value)
+  stopSelecting()
+}
+
+function setRetention(value: TrashRetention) {
+  store.setPrefs({ trashRetention: value })
 }
 
 async function confirmClearDeleted() {
@@ -173,6 +215,7 @@ function closeActionMenusOnEscape(event: KeyboardEvent) {
   if (event.key !== 'Escape') return
   filterOpen.value = false
   moreOpen.value = false
+  if (selecting.value) stopSelecting()
   if (!clearingDeleted.value) clearDeletedDialogOpen.value = false
 }
 
@@ -336,6 +379,23 @@ onBeforeUnmount(() => {
           :anchor="activeView === 'inbox' ? 'inbox' : 'today'"
         />
 
+        <div v-if="activeView === 'deleted'" class="retention-bar">
+          <div class="retention-bar__text">
+            <strong>回收站保留时长</strong>
+            <small>超过设定天数的任务会自动永久删除</small>
+          </div>
+          <div class="retention-bar__options" role="group" aria-label="回收站保留时长">
+            <button
+              v-for="option in retentionOptions"
+              :key="option.value"
+              type="button"
+              :class="{ active: store.prefs.trashRetention === option.value }"
+              :aria-pressed="store.prefs.trashRetention === option.value"
+              @click="setRetention(option.value)"
+            >{{ option.label }}</button>
+          </div>
+        </div>
+
         <div v-if="currentTasks.length" class="task-sections">
           <section v-if="openTasks.length" class="task-section">
             <div class="section-label">
@@ -348,12 +408,41 @@ onBeforeUnmount(() => {
           </section>
 
           <section v-if="doneTasks.length" class="task-section">
-            <button type="button" class="section-label section-label--button" @click="showCompleted = !showCompleted">
-              <span><ChevronDown :size="13" :class="{ collapsed: !showCompleted }" />已完成</span>
-              <span>{{ doneTasks.length }}</span>
-            </button>
-            <div v-if="showCompleted" class="task-list task-card--completed">
-              <TaskRow v-for="task in doneTasks" :key="task.id" :task="task" />
+            <div class="section-label section-label--split">
+              <button type="button" class="section-label--button" @click="showCompleted = !showCompleted">
+                <span><ChevronDown :size="13" :class="{ collapsed: !showCompleted }" />已完成</span>
+                <span>{{ doneTasks.length }}</span>
+              </button>
+              <button
+                v-if="!selecting"
+                type="button"
+                class="section-select"
+                @click="startSelecting"
+              >选择</button>
+              <button v-else type="button" class="section-select is-active" @click="stopSelecting">取消选择</button>
+            </div>
+            <div v-if="selecting" class="bulk-bar">
+              <span class="bulk-bar__count">已选 {{ selectedIds.length }} / {{ doneTasks.length }}</span>
+              <div class="bulk-bar__actions">
+                <button type="button" @click="selectAllCompleted">全选</button>
+                <button v-if="selectedIds.length" type="button" @click="selectedIds = []">清空</button>
+                <button
+                  type="button"
+                  class="bulk-bar__danger"
+                  :disabled="!selectedIds.length"
+                  @click="dropSelected"
+                ><Trash2 :size="13" />放入回收站</button>
+              </div>
+            </div>
+            <div v-if="showCompleted" class="task-list task-card--completed" :class="{ 'is-selecting': selecting }">
+              <TaskRow
+                v-for="task in doneTasks"
+                :key="task.id"
+                :task="task"
+                :selectable="selecting"
+                :selected="selectedIds.includes(task.id)"
+                @select="toggleSelection(task.id)"
+              />
             </div>
           </section>
 

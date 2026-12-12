@@ -999,3 +999,118 @@ kbd {
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; }
 }
+
+/* 已完成区块的多选：标题旁进入选择，下面滑出一个批量操作框 */
+.section-label--split { gap: 12px; padding: 0; }
+.section-label--split .section-label--button {
+  min-width: 0;
+  flex: 1;
+  width: auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 0 9px;
+}
+.section-label--split .section-label--button > span:last-child { font-family: var(--font-mono); letter-spacing: .04em; }
+.section-select {
+  height: 22px;
+  margin-bottom: 9px;
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--faint);
+  font-size: 10px;
+  letter-spacing: .04em;
+  cursor: pointer;
+}
+.section-select:hover, .section-select.is-active { color: var(--accent); border-color: var(--accent); }
+
+.bulk-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 0 10px;
+  padding: 9px 12px;
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--line));
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--accent) 4%, var(--surface));
+  animation: bulk-drop .18s ease-out;
+}
+@keyframes bulk-drop { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+.bulk-bar__count { color: var(--ink); font-size: 12px; }
+.bulk-bar__actions { display: flex; align-items: center; gap: 8px; }
+.bulk-bar__actions button {
+  height: 28px;
+  padding: 0 11px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink-soft);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.bulk-bar__actions button:hover { background: var(--paper-deep); }
+.bulk-bar__actions button.bulk-bar__danger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.bulk-bar__actions button:disabled { opacity: .45; cursor: default; }
+.bulk-bar__actions button.bulk-bar__danger:disabled:hover { background: var(--accent); }
+
+.task-select {
+  width: 17px;
+  height: 17px;
+  flex: 0 0 17px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1.25px solid var(--line-strong);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--accent-ink);
+  cursor: pointer;
+  transition: border-color .16s, background .16s;
+}
+.task-select:hover { border-color: var(--accent); }
+.task-select.is-on { border-color: var(--accent); background: var(--accent); }
+.task-row.is-selectable { cursor: pointer; }
+.task-card--completed.is-selecting .task-row { opacity: .85; }
+.task-card--completed.is-selecting .task-row:hover,
+.task-card--completed.is-selecting .task-row.is-selected { opacity: 1; }
+.task-row.is-selected { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+
+/* 回收站保留时长 */
+.retention-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  margin-bottom: 26px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.retention-bar__text { display: grid; gap: 3px; }
+.retention-bar__text strong { color: var(--ink); font-size: 12.5px; font-weight: 600; }
+.retention-bar__text small { color: var(--faint); font-size: 10.5px; }
+.retention-bar__options { display: flex; flex-wrap: wrap; gap: 6px; }
+.retention-bar__options button {
+  min-width: 46px;
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.retention-bar__options button:hover { border-color: var(--line-strong); color: var(--ink); }
+.retention-bar__options button.active { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); }

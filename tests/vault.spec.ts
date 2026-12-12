@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { readDraft } from '@/core/parse'
 import { SCHEMA_ID } from '@/core/schema'
-import { archiveSettled, emptyVault, isLegacyArchive, makeTask, readVault } from '@/core/vault'
+import { archiveSettled, emptyVault, isLegacyArchive, makeTask, purgeExpiredTrash, readVault, RETENTION_DAYS } from '@/core/vault'
 
 const now = new Date(2026, 11, 11, 9, 0, 0)
 
@@ -214,5 +214,67 @@ describe('renamed schema', () => {
   it('marks it as legacy so it gets rewritten with the new id', () => {
     expect(isLegacyArchive(legacy)).toBe(true)
     expect(isLegacyArchive({ schema: SCHEMA_ID, tasks: [] })).toBe(false)
+  })
+})
+
+describe('purgeExpiredTrash', () => {
+  function trashed(text: string, dropped: Date) {
+    const task = makeTask(readDraft(text, now), 'main', now)!
+    return {
+      ...task,
+      bucket: 'trash' as const,
+      trail: { ...task.trail, dropped: dropped.toISOString() },
+    }
+  }
+
+  const iso = (day: number, hour = 9) => new Date(2026, 11, day, hour).toISOString()
+
+  it('keeps only what is still inside the retention window', () => {
+    const vault = {
+      ...emptyVault(now),
+      tasks: [trashed('十天前', new Date(2026, 11, 1)), trashed('昨天', new Date(2026, 11, 10))],
+    }
+    const after = purgeExpiredTrash(vault, now)
+    expect(after.tasks.map((task) => task.text)).toEqual(['昨天'])
+  })
+
+  it('returns the same vault when nothing expired', () => {
+    const vault = { ...emptyVault(now), tasks: [trashed('今天刚丢', new Date(2026, 11, 11))] }
+    expect(purgeExpiredTrash(vault, now)).toBe(vault)
+  })
+
+  it('never touches tasks outside the trash', () => {
+    const task = makeTask(readDraft('还活着', now), 'main', now)!
+    const vault = { ...emptyVault(now), tasks: [task] }
+    expect(purgeExpiredTrash(vault, now)).toBe(vault)
+  })
+
+  it('keeps a record whose dropped timestamp is malformed', () => {
+    const task = trashed('时间坏了', new Date(2026, 11, 1))
+    const vault = { ...emptyVault(now), tasks: [{ ...task, trail: { ...task.trail, dropped: 'nope' } }] }
+    expect(purgeExpiredTrash(vault, now)).toBe(vault)
+  })
+
+  it('offers exactly the five retention windows', () => {
+    expect(Object.values(RETENTION_DAYS)).toEqual([1, 3, 7, 30, 60])
+  })
+
+  it('honours the chosen window', () => {
+    // 12-09 的记录：1 天档该删，3 天档还留着。
+    const vault = { ...emptyVault(now), tasks: [trashed('前天', new Date(2026, 11, 9))] }
+    const short = { ...vault, prefs: { ...vault.prefs, trashRetention: '1-day' as const } }
+    const long = { ...vault, prefs: { ...vault.prefs, trashRetention: '3-days' as const } }
+    expect(purgeExpiredTrash(short, now).tasks).toHaveLength(0)
+    expect(purgeExpiredTrash(long, now)).toBe(long)
+  })
+
+  it('does not confuse drop time with completion time', () => {
+    const task = trashed('刚丢掉', new Date(2026, 11, 11))
+    const vault = {
+      ...emptyVault(now),
+      tasks: [{ ...task, trail: { ...task.trail, done: iso(1) } }],
+      prefs: { ...emptyVault(now).prefs, trashRetention: '1-day' as const },
+    }
+    expect(purgeExpiredTrash(vault, now)).toBe(vault)
   })
 })

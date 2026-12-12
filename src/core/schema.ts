@@ -68,6 +68,9 @@ export interface ListRecord {
   dropped: boolean
 }
 
+/** 回收站里一条记录最多留多久，到期自动永久清除。 */
+export type TrashRetention = '1-day' | '3-days' | '7-days' | '30-days' | '60-days'
+
 /** 用户偏好。键名同时是 Rust 侧 `desktop_apply` 的入参名，改动需两端一起改。 */
 export interface Prefs {
   quickCaptureShortcut: string
@@ -75,6 +78,7 @@ export interface Prefs {
   mainWindowShortcut: string
   clickThroughShortcut: string
   autoArchive: 'immediately' | 'next-day' | '7-days' | 'never'
+  trashRetention: TrashRetention
   launchAtLogin: boolean
   showFloatingOnLaunch: boolean
   minimizeToTray: boolean
@@ -105,6 +109,7 @@ export const PREF_DEFAULTS: Prefs = {
   mainWindowShortcut: 'Alt+Shift+O',
   clickThroughShortcut: 'Alt+Shift+L',
   autoArchive: 'next-day',
+  trashRetention: '7-days',
   launchAtLogin: false,
   showFloatingOnLaunch: true,
   minimizeToTray: true,

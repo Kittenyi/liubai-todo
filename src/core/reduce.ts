@@ -27,6 +27,7 @@ export type Command =
   | { type: 'move'; id: string; to: 'inbox' | 'today' }
   | { type: 'shelve'; id: string }
   | { type: 'drop'; id: string }
+  | { type: 'drop-many'; ids: string[] }
   | { type: 'revive'; id: string }
   | { type: 'pin'; id: string }
   | { type: 'rank'; id: string; beforeId: string | null }
@@ -130,6 +131,19 @@ export function reduce(vault: Vault, command: Command, at: Date = new Date()): V
 
     case 'drop':
       return rewrite(vault, command.id, (task) => settle(task, 'trash', now), now)
+
+    case 'drop-many': {
+      const ids = new Set(command.ids)
+      if (!ids.size) return vault
+      let touched = false
+      const tasks = vault.tasks.map((task) => {
+        if (!ids.has(task.id) || task.bucket === 'trash') return task
+        touched = true
+        const next = settle(task, 'trash', now)
+        return { ...next, rev: task.rev + 1, trail: { ...next.trail, touched: now } }
+      })
+      return touched ? { ...vault, tasks } : vault
+    }
 
     case 'revive':
       return rewrite(vault, command.id, (task) => revive(task), now)

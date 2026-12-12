@@ -18,7 +18,7 @@ import {
   trashTasks,
 } from '@/core/select'
 import type { Bucket, Origin, Prefs, TaskRecord, Vault, Weight } from '@/core/schema'
-import { archiveSettled, emptyVault, isLegacyArchive, readVault } from '@/core/vault'
+import { archiveSettled, emptyVault, isLegacyArchive, purgeExpiredTrash, readVault } from '@/core/vault'
 import {
   applyDesktop,
   broadcastChanged,
@@ -120,6 +120,14 @@ export const useTodoStore = defineStore('todo', () => {
     if (notify) await broadcastChanged(vault.value.tasks.length)
   }
 
+  /** 归档到期的完成项、清掉过期的回收站记录；有变动才写盘。 */
+  function sweep() {
+    const next = purgeExpiredTrash(archiveSettled(vault.value))
+    if (next === vault.value) return
+    vault.value = next
+    void persistNow(false)
+  }
+
   function dispatch(command: Command) {
     const next = reduce(vault.value, command)
     if (next === vault.value) return
@@ -138,7 +146,7 @@ export const useTodoStore = defineStore('todo', () => {
         loaded = cached ? JSON.parse(cached) : null
       }
       const migrated = isLegacyArchive(loaded)
-      const next = archiveSettled(readVault(loaded))
+      const next = purgeExpiredTrash(archiveSettled(readVault(loaded)))
       // 偏好里旧默认热键会被翻译成新的一组，文件里也得跟着改，不然下次看又是旧的。
       const prefsDrifted = JSON.stringify(storedPrefs(loaded)) !== JSON.stringify(next.prefs)
       vault.value = next
@@ -160,17 +168,17 @@ export const useTodoStore = defineStore('todo', () => {
     if (clockTimer) clearInterval(clockTimer)
     clockTimer = setInterval(() => {
       const key = dayKey()
-      if (key === today.value) return
-      today.value = key
-      vault.value = archiveSettled(vault.value)
+      if (key !== today.value) today.value = key
+      // 每分钟看一眼，保留期到了就清，不用等到下次启动。
+      sweep()
     }, 60_000)
   }
 
   async function reloadFromDisk() {
     if (!inDesktop()) return
     const loaded = await readVaultFromDisk()
-    const next = readVault(loaded)
-    if (next.savedAt !== vault.value.savedAt) vault.value = archiveSettled(next)
+    const next = purgeExpiredTrash(archiveSettled(readVault(loaded)))
+    if (next.savedAt !== vault.value.savedAt) vault.value = next
   }
 
   /* ------------------------------- 命令封装 ------------------------------- */
@@ -190,6 +198,7 @@ export const useTodoStore = defineStore('todo', () => {
   const move = (id: string, to: 'inbox' | 'today') => dispatch({ type: 'move', id, to })
   const shelve = (id: string) => dispatch({ type: 'shelve', id })
   const drop = (id: string) => dispatch({ type: 'drop', id })
+  const dropMany = (ids: string[]) => dispatch({ type: 'drop-many', ids })
   const revive = (id: string) => dispatch({ type: 'revive', id })
   const pin = (id: string) => dispatch({ type: 'pin', id })
   const rank = (id: string, beforeId: string | null) => dispatch({ type: 'rank', id, beforeId })
@@ -203,6 +212,8 @@ export const useTodoStore = defineStore('todo', () => {
 
   function setPrefs(patch: Partial<Prefs>) {
     dispatch({ type: 'prefs', patch })
+    // 把保留期调短时，已经超期的不该再留在回收站里。
+    sweep()
     void applyDesktop(vault.value.prefs).catch((cause) => {
       error.value = cause instanceof Error ? cause.message : String(cause)
     })
@@ -215,7 +226,7 @@ export const useTodoStore = defineStore('todo', () => {
   async function importData() {
     const raw = await importVault()
     if (!raw) return false
-    vault.value = archiveSettled(readVault(raw))
+    vault.value = purgeExpiredTrash(archiveSettled(readVault(raw)))
     await persistNow()
     return true
   }
@@ -247,6 +258,7 @@ export const useTodoStore = defineStore('todo', () => {
     move,
     shelve,
     drop,
+    dropMany,
     revive,
     pin,
     rank,

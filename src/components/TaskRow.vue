@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue'
-import { Archive, CalendarDays, Clock3, Inbox, MoreHorizontal, Pin, RotateCcw, Sun, Trash2 } from 'lucide-vue-next'
+import { Archive, CalendarDays, Check, Clock3, Inbox, MoreHorizontal, Pin, RotateCcw, Sun, Trash2 } from 'lucide-vue-next'
 import { minuteText, spokenDay } from '@/core/clock'
 import type { Weight } from '@/core/schema'
 import { useTodoStore, type TaskView } from '@/store/todo'
@@ -10,10 +10,18 @@ const props = withDefaults(defineProps<{
   task: TaskView
   compact?: boolean
   showActions?: boolean
+  selectable?: boolean
+  selected?: boolean
 }>(), {
   compact: false,
   showActions: true,
+  selectable: false,
+  selected: false,
 })
+
+const emit = defineEmits<{
+  select: []
+}>()
 
 const store = useTodoStore()
 const editing = ref(false)
@@ -95,21 +103,41 @@ function onDrop(event: DragEvent) {
   const id = event.dataTransfer?.getData('text/task-id')
   if (id && id !== props.task.id) store.rank(id, props.task.id)
 }
+
+/** 选择模式下整行都是点击区，但行内按钮照旧各管各的。 */
+function onRowClick(event: MouseEvent) {
+  if (!props.selectable) return
+  const target = event.target as HTMLElement | null
+  if (target?.closest('button, input, select, a, form')) return
+  emit('select')
+}
 </script>
 
 <template>
   <article
     class="task-row"
-    :class="{ 'is-completed': settled, 'is-compact': compact, 'is-dragging': dragging, 'is-editing': editing }"
-    :draggable="!editing && (task.bucket === 'inbox' || task.bucket === 'plan')"
+    :class="{ 'is-completed': settled, 'is-compact': compact, 'is-dragging': dragging, 'is-editing': editing, 'is-selectable': selectable, 'is-selected': selectable && selected }"
+    :draggable="!editing && !selectable && (task.bucket === 'inbox' || task.bucket === 'plan')"
     @dragstart="onDragStart"
     @dragend="dragging = false"
     @dragover.prevent
     @drop.prevent="onDrop"
     @dblclick="beginEdit"
+    @click="onRowClick"
   >
     <button
-      v-if="task.bucket !== 'trash'"
+      v-if="selectable"
+      type="button"
+      class="task-select"
+      :class="{ 'is-on': selected }"
+      :aria-label="selected ? '取消选中' : '选中这条'"
+      :aria-pressed="selected"
+      @click.stop="emit('select')"
+    >
+      <Check v-if="selected" :size="12" />
+    </button>
+    <button
+      v-else-if="task.bucket !== 'trash'"
       type="button"
       class="task-check"
       :class="{ 'is-checked': settled }"
@@ -173,7 +201,7 @@ function onDrop(event: DragEvent) {
 
     <span v-if="compact && timeLabel && !editing" class="task-row__time">{{ timeLabel }}</span>
 
-    <div v-if="showActions && !editing" class="task-row__actions">
+    <div v-if="showActions && !editing && !selectable" class="task-row__actions">
       <IconButton
         v-if="task.bucket === 'shelf' || task.bucket === 'trash'"
         label="恢复"

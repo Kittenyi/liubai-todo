@@ -184,3 +184,33 @@ describe('prefs and replace', () => {
     expect(reduce(vault, { type: 'nope' } as unknown as Command, now)).toBe(vault)
   })
 })
+
+describe('drop-many', () => {
+  it('moves every given id into the trash in one command', () => {
+    const vault = withTasks('一', '二', '三')
+    const ids = vault.tasks.slice(0, 2).map((task) => task.id)
+    const after = reduce(vault, { type: 'drop-many', ids }, now)
+    expect(after.tasks.filter((task) => task.bucket === 'trash')).toHaveLength(2)
+    expect(after.tasks[2].bucket).toBe('inbox')
+    for (const task of after.tasks.slice(0, 2)) {
+      expect(task.trail.dropped).toBeTruthy()
+      expect(task.trail.touched).toBeTruthy()
+      expect(task.rev).toBe(2)
+    }
+  })
+
+  it('returns the same vault for an empty or already-trashed selection', () => {
+    const vault = withTasks('一')
+    expect(reduce(vault, { type: 'drop-many', ids: [] }, now)).toBe(vault)
+    const trashed = reduce(vault, { type: 'drop', id: first(vault).id }, now)
+    const again = reduce(trashed, { type: 'drop-many', ids: [first(vault).id] }, now)
+    expect(again.tasks).toBe(trashed.tasks)
+  })
+
+  it('never mutates the previous vault', () => {
+    const vault = withTasks('一', '二')
+    const after = reduce(vault, { type: 'drop-many', ids: vault.tasks.map((task) => task.id) }, now)
+    expect(vault.tasks.every((task) => task.bucket === 'inbox')).toBe(true)
+    expect(after).not.toBe(vault)
+  })
+})

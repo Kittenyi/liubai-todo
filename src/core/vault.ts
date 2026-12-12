@@ -17,6 +17,7 @@ import {
   type Origin,
   type Prefs,
   type TaskRecord,
+  type TrashRetention,
   type Vault,
   type Weight,
 } from './schema'
@@ -293,4 +294,32 @@ export function archiveSettled(vault: Vault, now: Date = new Date()): Vault {
     }
   })
   return changed ? { ...vault, tasks } : vault
+}
+
+/** 每个保留档位对应的天数，界面和清理逻辑共用这一份。 */
+export const RETENTION_DAYS: Record<TrashRetention, number> = {
+  '1-day': 1,
+  '3-days': 3,
+  '7-days': 7,
+  '30-days': 30,
+  '60-days': 60,
+}
+
+/**
+ * 回收站到期自动清空。
+ *
+ * 只看 `trail.dropped`——那是「进回收站」这一刻盖的章，和完成/归档时间无关。
+ * 返回同一个引用表示这次什么都没删，调用方可以据此决定要不要写盘。
+ */
+export function purgeExpiredTrash(vault: Vault, now: Date = new Date()): Vault {
+  const days = RETENTION_DAYS[vault.prefs.trashRetention]
+  if (!days) return vault
+  const cutoff = now.getTime() - days * 86_400_000
+  const tasks = vault.tasks.filter((task) => {
+    if (task.bucket !== 'trash' || !task.trail.dropped) return true
+    const dropped = new Date(task.trail.dropped).getTime()
+    // 时间戳坏了就先留着，不因为格式问题悄悄删掉用户的数据。
+    return Number.isNaN(dropped) || dropped > cutoff
+  })
+  return tasks.length === vault.tasks.length ? vault : { ...vault, tasks }
 }

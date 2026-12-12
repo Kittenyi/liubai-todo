@@ -101,3 +101,35 @@ describe('todo store', () => {
     expect(store.openTasks).toHaveLength(1)
   })
 })
+
+describe('bulk delete and trash retention', () => {
+  it('drops several tasks with one command', async () => {
+    const store = useTodoStore()
+    await store.initialize()
+    const a = store.add('一', 'main')!
+    const b = store.add('二', 'main')!
+    const c = store.add('三', 'main')!
+    store.dropMany([a.id, b.id])
+    expect(store.trashTasks.map((task) => task.id).sort()).toEqual([a.id, b.id].sort())
+    expect(store.openTasks.map((task) => task.id)).toEqual([c.id])
+  })
+
+  it('purges expired trash as soon as the retention is shortened', async () => {
+    const store = useTodoStore()
+    await store.initialize()
+    const task = store.add('旧事', 'main')!
+    store.drop(task.id)
+    const old = new Date(Date.now() - 10 * 86_400_000).toISOString()
+    store.dispatch({
+      type: 'replace',
+      vault: {
+        ...store.vault,
+        tasks: store.vault.tasks.map((item) => ({ ...item, trail: { ...item.trail, dropped: old } })),
+      },
+    })
+    expect(store.trashTasks).toHaveLength(1)
+    store.setPrefs({ trashRetention: '1-day' })
+    expect(store.trashTasks).toHaveLength(0)
+    expect(store.prefs.trashRetention).toBe('1-day')
+  })
+})

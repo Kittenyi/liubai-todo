@@ -97,6 +97,10 @@ async function toggleAlwaysOnTop(enabled: boolean) {
         <span><strong>自动归档</strong></span>
         <select :value="store.prefs.autoArchive" @change="update('autoArchive', ($event.target as HTMLSelectElement).value as Prefs['autoArchive'])"><option value="immediately">立即</option><option value="next-day">第二天</option><option value="7-days">7 天后</option><option value="never">永不</option></select>
       </label>
+      <label class="setting-row setting-row--select">
+        <span><strong>回收站保留</strong><small>到期后自动永久删除</small></span>
+        <select :value="store.prefs.trashRetention" @change="update('trashRetention', ($event.target as HTMLSelectElement).value as Prefs['trashRetention'])"><option value="1-day">1 天</option><option value="3-days">3 天</option><option value="7-days">7 天</option><option value="30-days">30 天</option><option value="60-days">60 天</option></select>
+      </label>
     </section>
 
     <section class="settings-card">
