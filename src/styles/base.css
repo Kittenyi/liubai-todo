@@ -888,16 +888,15 @@ kbd {
 .floating-orb:active { cursor: grabbing; transform: scale(.95); }
 .floating-orb__num {
   font-family: var(--font-display);
-  font-size: 26px;
-  font-weight: 500;
+  font-size: 30px;
+  font-weight: 600;
   line-height: 1;
-  letter-spacing: -.02em;
-  font-variant-numeric: lining-nums;
+  letter-spacing: 0;
 }
 .floating-orb__dot {
   position: absolute;
-  top: 11px;
-  right: 11px;
+  top: 6px;
+  right: 6px;
   min-width: 17px;
   height: 17px;
   padding: 0 4px;

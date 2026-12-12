@@ -250,7 +250,10 @@ fn bind_hotkeys<R: Runtime>(app: &AppHandle<R>, prefs: DesktopPrefs) -> Result<(
 fn park_orb<R: Runtime>(app: &AppHandle<R>) {
     let Some(window) = app.get_window("floating") else { return };
     #[cfg(target_os = "macos")]
-    macos::strip_chrome(&window);
+    {
+        macos::strip_chrome(&window);
+        macos::pin_floating(&window, true);
+    }
 
     let Ok(Some(monitor)) = window.current_monitor() else { return };
     let scale = monitor.scale_factor();
@@ -284,6 +287,31 @@ mod macos {
             let _: () = msg_send![ns, setOpaque: NO];
             let _: () = msg_send![ns, setHasShadow: NO];
             let _: () = msg_send![ns, setBackgroundColor: clear];
+        }
+    }
+
+    /// 让浮窗真的「浮在所有桌面上」。
+    ///
+    /// `alwaysOnTop` 只管窗口层级，管不了它属于哪个空间：默认窗口只待在创建时的那一个桌面，
+    /// 切 Space 就看不见，别人全屏时更是直接被挡在外面。要像系统小组件那样常驻，得改
+    /// collectionBehavior，并且关掉「随 App 隐藏」——否则 ⌘H 一下它也跟着没了。
+    pub fn pin_floating<R: Runtime>(window: &Window<R>, always_on_top: bool) {
+        use objc::{msg_send, sel, sel_impl};
+        let Ok(raw) = window.ns_window() else { return };
+        if raw.is_null() {
+            return;
+        }
+        unsafe {
+            let ns = raw as *mut Object;
+            // CanJoinAllSpaces | IgnoresCycle | FullScreenAuxiliary
+            // 不要加 Stationary：它会把窗口钉死在创建时的那一个 Space，
+            // 反而抵消了 CanJoinAllSpaces。
+            let behavior: u64 = (1 << 0) | (1 << 6) | (1 << 8);
+            let _: () = msg_send![ns, setCollectionBehavior: behavior];
+            let _: () = msg_send![ns, setHidesOnDeactivate: NO];
+            let _: () = msg_send![ns, setCanHide: NO];
+            let level: i64 = if always_on_top { 5 } else { 0 };
+            let _: () = msg_send![ns, setLevel: level];
         }
     }
 
@@ -430,15 +458,22 @@ fn orb_passthrough(app: AppHandle, enabled: bool) -> Result<(), String> {
 
 #[tauri::command]
 fn orb_pinned(app: AppHandle, enabled: bool) -> Result<(), String> {
-    app.get_window("floating")
-        .ok_or("悬浮窗不存在")?
-        .set_always_on_top(enabled)
-        .map_err(|error| error.to_string())
+    let window = app.get_window("floating").ok_or("悬浮窗不存在")?;
+    // macOS 上层级和「常驻所有桌面」是一套设置，统一交给 pin_floating，
+    // 否则 Tauri 的异步 set_level 会把刚设好的层级又冲掉。
+    #[cfg(target_os = "macos")]
+    macos::pin_floating(&window, enabled);
+    #[cfg(not(target_os = "macos"))]
+    window.set_always_on_top(enabled).map_err(|error| error.to_string())?;
+    Ok(())
 }
 
 #[tauri::command]
 fn desktop_apply(app: AppHandle, prefs: DesktopPrefs) -> Result<(), String> {
     if let Some(window) = app.get_window("floating") {
+        #[cfg(target_os = "macos")]
+        macos::pin_floating(&window, prefs.floating_always_on_top);
+        #[cfg(not(target_os = "macos"))]
         window
             .set_always_on_top(prefs.floating_always_on_top)
             .map_err(|error| error.to_string())?;

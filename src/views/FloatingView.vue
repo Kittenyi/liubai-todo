@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue'
-import { AppWindow, ChevronDown, Lock, MoreHorizontal, Plus, Unlock, X } from 'lucide-vue-next'
+import { AppWindow, ChevronDown, Lock, Minus, MoreHorizontal, Plus, Unlock } from 'lucide-vue-next'
 import QuickAdd from '@/components/QuickAdd.vue'
 import TaskRow from '@/components/TaskRow.vue'
-import { beginWindowDrag, dismissCurrentWindow, orbCollapse, orbExpand, orbPassthrough, revealWindow } from '@/services/bridge'
+import { beginWindowDrag, orbCollapse, orbExpand, orbPassthrough, revealWindow } from '@/services/bridge'
 import { useTodoStore } from '@/store/todo'
 
 const store = useTodoStore()
@@ -126,7 +126,7 @@ function onPointerMove(event: PointerEvent) {
       :aria-label="orbTitle"
       @click="expand"
     >
-      <span class="floating-orb__num">{{ dayNumber }}</span>
+      <span class="floating-orb__num">册</span>
       <span v-if="active.length" class="floating-orb__dot">{{ active.length > 9 ? '9+' : active.length }}</span>
     </button>
 
@@ -147,9 +147,8 @@ function onPointerMove(event: PointerEvent) {
             <Lock v-if="store.prefs.floatingLocked" :size="13" /><Unlock v-else :size="13" />
           </button>
           <button type="button" title="收起为悬浮球" aria-label="收起为悬浮球" @click="collapseToOrb">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="7" /></svg>
+            <Minus :size="14" />
           </button>
-          <button type="button" title="隐藏" aria-label="隐藏悬浮窗" @click="dismissCurrentWindow"><X :size="14" /></button>
         </div>
       </header>
 
